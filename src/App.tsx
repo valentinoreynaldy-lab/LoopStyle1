@@ -23,7 +23,7 @@ import { testFirestoreConnection } from './services/firebase';
 import { ProductWithMeasurement } from './types/database';
 
 function AppShell() {
-  const { user } = useAuth();
+  const { user, authLoading } = useAuth();
   const [activeTab, setActiveTab] = useState<NavTab>('beranda');
   const [selectedProduct, setSelectedProduct] =
     useState<ProductWithMeasurement | null>(null);
@@ -49,6 +49,12 @@ function AppShell() {
   useEffect(() => {
     syncCartCount();
   }, [syncCartCount]);
+
+  useEffect(() => {
+    if (!authLoading && user?.peran !== 'admin') {
+      setShowAdminCuration(false);
+    }
+  }, [authLoading, user]);
 
   const handleSelectTab = (tab: NavTab) => {
     setActiveTab(tab);
@@ -84,7 +90,7 @@ function AppShell() {
       );
     }
 
-    if (showAdminCuration) {
+    if (showAdminCuration && !authLoading && user?.peran === 'admin') {
       return <AdminCurationPage />;
     }
 
@@ -147,8 +153,8 @@ function AppShell() {
         cartCount={cartCount}
       />
 
-      {/* Bilah pintasan Admin (hanya muncul jika akun berperan admin) */}
-      {user?.peran === 'admin' && (
+      {/* Bilah pintasan Admin (hanya muncul setelah peran admin selesai dimuat dari Firestore) */}
+      {!authLoading && user?.peran === 'admin' && (
         <div className="border-b border-[#E2D8C8] bg-[#EDE5D7]">
           <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-2 flex items-center justify-between gap-4 text-xs">
             <span className="text-[#2C2623] font-medium">

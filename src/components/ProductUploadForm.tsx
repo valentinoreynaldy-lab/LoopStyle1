@@ -1,41 +1,113 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Upload, X } from 'lucide-react';
-import { createProductForCuration } from '../services/productService';
+import {
+  createProductForCuration,
+  updateProductBySellerOrAdmin,
+} from '../services/productService';
 import { ProductWithMeasurement } from '../types/database';
 import {
   ALLOWED_CATEGORIES,
   MAX_PHOTO_COUNT,
   validateAndCompressImage,
 } from '../utils/sanitize';
+import { ProductVisual } from './ProductVisual';
 
 interface ProductUploadFormProps {
   sellerId: string;
+  isAdmin?: boolean;
+  initialProduct?: ProductWithMeasurement | null;
   onCreated: (created: ProductWithMeasurement) => void;
+  onUpdated?: (updated: ProductWithMeasurement) => void;
+  onCancelEdit?: () => void;
 }
 
 /**
- * Form unggah produk baru khusus penjual dengan validasi foto JPG/PNG (maks 2 MB, maks 5 foto)
- * dan isian tabel ukuran dalam cm.
+ * Form unggah sekaligus edit produk khusus penjual dengan validasi foto JPG/PNG
+ * (maks 2 MB, maks 5 foto, minimal 1 foto tersisa) dan isian tabel ukuran dalam cm.
  */
 export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
   sellerId,
+  isAdmin = false,
+  initialProduct = null,
   onCreated,
+  onUpdated,
+  onCancelEdit,
 }) => {
-  const [judul, setJudul] = useState('');
-  const [kategori, setKategori] = useState<string>(ALLOWED_CATEGORIES[0]);
-  const [harga, setHarga] = useState('');
-  const [kondisi, setKondisi] = useState('8');
-  const [deskripsi, setDeskripsi] = useState('');
-  const [dadaCm, setDadaCm] = useState('');
-  const [panjangCm, setPanjangCm] = useState('');
-  const [bahuCm, setBahuCm] = useState('');
-  const [catatanUkuran, setCatatanUkuran] = useState('');
-  const [photos, setPhotos] = useState<string[]>([]);
+  const isEditMode = Boolean(initialProduct);
+
+  const [judul, setJudul] = useState(initialProduct?.judul ?? '');
+  const [kategori, setKategori] = useState<string>(
+    initialProduct?.kategori ?? ALLOWED_CATEGORIES[0]
+  );
+  const [harga, setHarga] = useState(
+    initialProduct ? String(initialProduct.harga) : ''
+  );
+  const [kondisi, setKondisi] = useState(
+    initialProduct ? String(initialProduct.kondisi) : '8'
+  );
+  const [deskripsi, setDeskripsi] = useState(initialProduct?.deskripsi ?? '');
+  const [dadaCm, setDadaCm] = useState(
+    initialProduct?.measurement ? String(initialProduct.measurement.dada_cm) : ''
+  );
+  const [panjangCm, setPanjangCm] = useState(
+    initialProduct?.measurement
+      ? String(initialProduct.measurement.panjang_cm)
+      : ''
+  );
+  const [bahuCm, setBahuCm] = useState(
+    initialProduct?.measurement ? String(initialProduct.measurement.bahu_cm) : ''
+  );
+  const [catatanUkuran, setCatatanUkuran] = useState(
+    initialProduct?.measurement?.catatan ?? ''
+  );
+  const [photos, setPhotos] = useState<string[]>(
+    initialProduct ? [...initialProduct.foto] : []
+  );
 
   const [processingPhoto, setProcessingPhoto] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setErrorMsg(null);
+    setSuccessMsg(null);
+    if (initialProduct) {
+      setJudul(initialProduct.judul);
+      setKategori(initialProduct.kategori);
+      setHarga(String(initialProduct.harga));
+      setKondisi(String(initialProduct.kondisi));
+      setDeskripsi(initialProduct.deskripsi);
+      setDadaCm(
+        initialProduct.measurement
+          ? String(initialProduct.measurement.dada_cm)
+          : ''
+      );
+      setPanjangCm(
+        initialProduct.measurement
+          ? String(initialProduct.measurement.panjang_cm)
+          : ''
+      );
+      setBahuCm(
+        initialProduct.measurement
+          ? String(initialProduct.measurement.bahu_cm)
+          : ''
+      );
+      setCatatanUkuran(initialProduct.measurement?.catatan ?? '');
+      setPhotos([...initialProduct.foto]);
+    } else {
+      setJudul('');
+      setKategori(ALLOWED_CATEGORIES[0]);
+      setHarga('');
+      setKondisi('8');
+      setDeskripsi('');
+      setDadaCm('');
+      setPanjangCm('');
+      setBahuCm('');
+      setCatatanUkuran('');
+      setPhotos([]);
+    }
+  }, [initialProduct]);
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
@@ -72,6 +144,13 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
   };
 
   const removePhoto = (index: number) => {
+    setErrorMsg(null);
+    if (isEditMode && photos.length <= 1) {
+      setErrorMsg(
+        'Minimal 1 foto harus tersisa pada produk. Tambahkan foto lain terlebih dahulu jika ingin mengganti foto ini.'
+      );
+      return;
+    }
     setPhotos((prev) => prev.filter((_, idx) => idx !== index));
   };
 
@@ -88,36 +167,66 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
 
     setSubmitting(true);
     try {
-      const created = await createProductForCuration({
-        idPenjual: sellerId,
-        judul,
-        deskripsi,
-        harga: parsedPrice,
-        kondisi: parsedCondition,
-        kategori,
-        foto: photos,
-        dada_cm: parsedChest,
-        panjang_cm: parsedLength,
-        bahu_cm: parsedShoulder,
-        catatan: catatanUkuran,
-      });
+      if (isEditMode && initialProduct) {
+        const updated = await updateProductBySellerOrAdmin({
+          actorUid: sellerId,
+          isAdmin,
+          productId: initialProduct.id,
+          judul,
+          deskripsi,
+          harga: parsedPrice,
+          kondisi: parsedCondition,
+          kategori,
+          foto: photos,
+          dada_cm: parsedChest,
+          panjang_cm: parsedLength,
+          bahu_cm: parsedShoulder,
+          catatan: catatanUkuran,
+        });
+        setSuccessMsg(
+          initialProduct.status_produk === 'ditolak'
+            ? `Perubahan "${updated.judul}" disimpan dan status kembali menjadi menunggu_kurasi.`
+            : `Perubahan produk "${updated.judul}" berhasil disimpan.`
+        );
+        if (onUpdated) {
+          onUpdated(updated);
+        }
+      } else {
+        const created = await createProductForCuration({
+          idPenjual: sellerId,
+          judul,
+          deskripsi,
+          harga: parsedPrice,
+          kondisi: parsedCondition,
+          kategori,
+          foto: photos,
+          dada_cm: parsedChest,
+          panjang_cm: parsedLength,
+          bahu_cm: parsedShoulder,
+          catatan: catatanUkuran,
+        });
 
-      setJudul('');
-      setHarga('');
-      setKondisi('8');
-      setDeskripsi('');
-      setDadaCm('');
-      setPanjangCm('');
-      setBahuCm('');
-      setCatatanUkuran('');
-      setPhotos([]);
-      setSuccessMsg(
-        `Produk "${created.judul}" berhasil dikirim dengan status menunggu_kurasi.`
-      );
-      onCreated(created);
+        setJudul('');
+        setHarga('');
+        setKondisi('8');
+        setDeskripsi('');
+        setDadaCm('');
+        setPanjangCm('');
+        setBahuCm('');
+        setCatatanUkuran('');
+        setPhotos([]);
+        setSuccessMsg(
+          `Produk "${created.judul}" berhasil dikirim dengan status menunggu_kurasi.`
+        );
+        onCreated(created);
+      }
     } catch (err) {
       setErrorMsg(
-        err instanceof Error ? err.message : 'Gagal mengunggah produk.'
+        err instanceof Error
+          ? err.message
+          : isEditMode
+            ? 'Gagal menyimpan perubahan produk.'
+            : 'Gagal mengunggah produk.'
       );
     } finally {
       setSubmitting(false);
@@ -131,10 +240,39 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
     >
       <div className="space-y-1">
         <h2 className="font-display text-2xl text-[#2C2623]">
-          Upload Produk Baru
+          {isEditMode ? 'Edit Produk' : 'Upload Produk Baru'}
         </h2>
         <p className="text-sm text-[#615751]">
-          Produk yang diunggah otomatis berstatus <span className="font-medium text-[#2C2623]">menunggu_kurasi</span> dan akan tampil di katalog setelah disetujui Admin.
+          {isEditMode && initialProduct ? (
+            initialProduct.status_produk === 'ditolak' ? (
+              <>
+                Produk ini sebelumnya berstatus{' '}
+                <span className="font-medium text-[#8B1E24]">ditolak</span>.
+                Setelah perubahan disimpan, status otomatis kembali menjadi{' '}
+                <span className="font-medium text-[#2C2623]">
+                  menunggu_kurasi
+                </span>{' '}
+                untuk diperiksa ulang kurator.
+              </>
+            ) : (
+              <>
+                Perbarui data produk tanpa perlu mengunggah ulang foto lama.
+                Status produk tetap{' '}
+                <span className="font-medium text-[#2C2623]">
+                  {initialProduct.status_produk}
+                </span>
+                .
+              </>
+            )
+          ) : (
+            <>
+              Produk yang diunggah otomatis berstatus{' '}
+              <span className="font-medium text-[#2C2623]">
+                menunggu_kurasi
+              </span>{' '}
+              dan akan tampil di katalog setelah disetujui Admin.
+            </>
+          )}
         </p>
       </div>
 
@@ -207,9 +345,9 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
               id="up-harga"
               type="number"
               required
-              min={10000}
+              min={1}
               max={50000000}
-              step={1000}
+              step={1}
               value={harga}
               onChange={(e) => setHarga(e.target.value)}
               placeholder="250000"
@@ -258,7 +396,7 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
         </div>
       </div>
 
-      {/* Upload Foto JPG/PNG */}
+      {/* Upload / Kelola Foto JPG/PNG */}
       <div className="border-t border-[#E2D8C8] pt-5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div>
@@ -266,12 +404,19 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
               Foto Produk ({photos.length}/{MAX_PHOTO_COUNT})
             </h3>
             <p className="text-xs text-[#615751]">
-              Format wajib JPG atau PNG, maksimal 2 MB per foto, maksimal 5 foto.
+              Format wajib JPG atau PNG, maksimal 2 MB per foto, maksimal 5
+              foto, dan minimal 1 foto tersisa.
             </p>
           </div>
           <label className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] transition-colors cursor-pointer whitespace-nowrap shrink-0">
             <Upload className="w-3.5 h-3.5" />
-            <span>{processingPhoto ? 'Memvalidasi...' : 'Pilih Foto JPG/PNG'}</span>
+            <span>
+              {processingPhoto
+                ? 'Memvalidasi...'
+                : isEditMode
+                  ? 'Tambah Foto JPG/PNG'
+                  : 'Pilih Foto JPG/PNG'}
+            </span>
             <input
               type="file"
               accept=".jpg,.jpeg,.png,image/jpeg,image/png"
@@ -287,13 +432,13 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
             {photos.map((src, idx) => (
               <div
-                key={idx}
-                className="relative border border-[#E2D8C8] bg-[#EDE5D7] aspect-[4/3] overflow-hidden"
+                key={`${idx}_${src.slice(0, 24)}`}
+                className="relative border border-[#E2D8C8] bg-[#EDE5D7] overflow-hidden"
               >
-                <img
-                  src={src}
-                  alt={`Pratinjau foto ${idx + 1}`}
-                  className="w-full h-full object-cover"
+                <ProductVisual
+                  foto={src}
+                  judul={`Pratinjau foto ${idx + 1}`}
+                  kategori={kategori}
                 />
                 <button
                   type="button"
@@ -394,14 +539,31 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
         </div>
       </div>
 
-      <div className="pt-2">
+      <div className="pt-2 flex flex-wrap items-center gap-3">
         <button
           type="submit"
           disabled={submitting || processingPhoto}
           className="px-6 py-3 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
         >
-          {submitting ? 'Mengirim ke Kurasi...' : 'Kirim Produk untuk Kurasi'}
+          {submitting
+            ? isEditMode
+              ? 'Menyimpan Perubahan...'
+              : 'Mengirim ke Kurasi...'
+            : isEditMode
+              ? 'Simpan Perubahan'
+              : 'Kirim Produk untuk Kurasi'}
         </button>
+
+        {isEditMode && onCancelEdit && (
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onCancelEdit}
+            className="px-5 py-3 text-sm font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] disabled:opacity-60 transition-colors cursor-pointer"
+          >
+            Batal
+          </button>
+        )}
       </div>
     </form>
   );

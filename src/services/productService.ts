@@ -1,6 +1,7 @@
 import {
   collection,
   doc,
+  getDoc,
   getDocs,
   query,
   serverTimestamp,
@@ -10,9 +11,11 @@ import {
 } from 'firebase/firestore';
 import {
   COLLECTIONS,
+  OrderDoc,
   ProductDoc,
   ProductMeasurementDoc,
   ProductWithMeasurement,
+  StatusProduk,
 } from '../types/database';
 import {
   ALLOWED_CATEGORIES,
@@ -20,6 +23,7 @@ import {
   MAX_PHOTO_COUNT,
   sanitizeText,
 } from '../utils/sanitize';
+import { formatRupiah } from './catalogService';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 export interface UploadProductInput {
@@ -34,6 +38,97 @@ export interface UploadProductInput {
   panjang_cm: number;
   bahu_cm: number;
   catatan: string;
+}
+
+export interface EditProductInput {
+  actorUid: string;
+  isAdmin: boolean;
+  productId: string;
+  judul: string;
+  deskripsi: string;
+  harga: number;
+  kondisi: number;
+  kategori: string;
+  foto: string[];
+  dada_cm: number;
+  panjang_cm: number;
+  bahu_cm: number;
+  catatan: string;
+}
+
+const EDITABLE_STATUSES: StatusProduk[] = [
+  'menunggu_kurasi',
+  'aktif',
+  'ditolak',
+];
+
+function validateAndSanitizeProductFields(input: {
+  judul: string;
+  deskripsi: string;
+  harga: number;
+  kondisi: number;
+  kategori: string;
+  foto: string[];
+  dada_cm: number;
+  panjang_cm: number;
+  bahu_cm: number;
+  catatan: string;
+}) {
+  const judul = sanitizeText(input.judul, 120);
+  const deskripsi = sanitizeText(input.deskripsi, 1000);
+  const catatan = sanitizeText(input.catatan, 400);
+  const kategori = sanitizeText(input.kategori, 50);
+
+  if (judul.length < 3) {
+    throw new Error('Judul produk tidak boleh kosong (minimal 3 karakter).');
+  }
+  if (deskripsi.length < 5) {
+    throw new Error('Deskripsi produk minimal 5 karakter.');
+  }
+  if (
+    !ALLOWED_CATEGORIES.includes(
+      kategori as (typeof ALLOWED_CATEGORIES)[number]
+    )
+  ) {
+    throw new Error('Kategori produk tidak valid.');
+  }
+  if (!Number.isFinite(input.harga) || input.harga <= 0 || input.harga > 50000000) {
+    throw new Error('Harga harus angka lebih dari 0 (maksimal Rp 50.000.000).');
+  }
+  if (!Number.isFinite(input.kondisi) || input.kondisi < 1 || input.kondisi > 10) {
+    throw new Error('Skala kondisi harus antara 1 sampai 10.');
+  }
+  if (
+    !Number.isFinite(input.dada_cm) ||
+    input.dada_cm <= 0 ||
+    input.dada_cm > 300 ||
+    !Number.isFinite(input.panjang_cm) ||
+    input.panjang_cm <= 0 ||
+    input.panjang_cm > 300 ||
+    !Number.isFinite(input.bahu_cm) ||
+    input.bahu_cm < 0 ||
+    input.bahu_cm > 200
+  ) {
+    throw new Error('Nilai ukuran cm tidak valid.');
+  }
+  if (input.foto.length < 1 || input.foto.length > MAX_PHOTO_COUNT) {
+    throw new Error('Minimal 1 foto dan maksimal 5 foto JPG/PNG harus tersisa.');
+  }
+  if (input.foto.some((src) => !isSafeImageSrc(src))) {
+    throw new Error('Terdapat sumber foto yang tidak valid.');
+  }
+
+  return {
+    judul,
+    deskripsi,
+    kategori,
+    harga: Math.round(input.harga),
+    kondisi: Math.round(input.kondisi),
+    dada_cm: Math.round(input.dada_cm),
+    panjang_cm: Math.round(input.panjang_cm),
+    bahu_cm: Math.round(input.bahu_cm),
+    catatan: catatan || 'Ukuran diukur manual saat barang difoto.',
+  };
 }
 
 function attachMeasurements(
@@ -113,49 +208,7 @@ export async function fetchPendingCurationProducts(): Promise<
 export async function createProductForCuration(
   input: UploadProductInput
 ): Promise<ProductWithMeasurement> {
-  const judul = sanitizeText(input.judul, 120);
-  const deskripsi = sanitizeText(input.deskripsi, 1000);
-  const catatan = sanitizeText(input.catatan, 400);
-  const kategori = sanitizeText(input.kategori, 50);
-
-  if (judul.length < 3) {
-    throw new Error('Judul produk minimal 3 karakter.');
-  }
-  if (deskripsi.length < 5) {
-    throw new Error('Deskripsi produk minimal 5 karakter.');
-  }
-  if (
-    !ALLOWED_CATEGORIES.includes(
-      kategori as (typeof ALLOWED_CATEGORIES)[number]
-    )
-  ) {
-    throw new Error('Kategori produk tidak valid.');
-  }
-  if (!Number.isFinite(input.harga) || input.harga < 10000 || input.harga > 50000000) {
-    throw new Error('Harga harus antara Rp 10.000 sampai Rp 50.000.000.');
-  }
-  if (!Number.isFinite(input.kondisi) || input.kondisi < 1 || input.kondisi > 10) {
-    throw new Error('Skala kondisi harus antara 1 sampai 10.');
-  }
-  if (
-    !Number.isFinite(input.dada_cm) ||
-    input.dada_cm <= 0 ||
-    input.dada_cm > 300 ||
-    !Number.isFinite(input.panjang_cm) ||
-    input.panjang_cm <= 0 ||
-    input.panjang_cm > 300 ||
-    !Number.isFinite(input.bahu_cm) ||
-    input.bahu_cm < 0 ||
-    input.bahu_cm > 200
-  ) {
-    throw new Error('Nilai ukuran cm tidak valid.');
-  }
-  if (input.foto.length < 1 || input.foto.length > MAX_PHOTO_COUNT) {
-    throw new Error('Unggah minimal 1 foto dan maksimal 5 foto JPG/PNG.');
-  }
-  if (input.foto.some((src) => !isSafeImageSrc(src))) {
-    throw new Error('Terdapat sumber foto yang tidak valid.');
-  }
+  const clean = validateAndSanitizeProductFields(input);
 
   const productId = `prod_${Date.now()}_${Math.random()
     .toString(36)
@@ -164,21 +217,21 @@ export async function createProductForCuration(
   const productDoc: ProductDoc = {
     id: productId,
     id_penjual: input.idPenjual,
-    judul,
-    deskripsi,
-    harga: Math.round(input.harga),
-    kondisi: Math.round(input.kondisi),
-    kategori,
+    judul: clean.judul,
+    deskripsi: clean.deskripsi,
+    harga: clean.harga,
+    kondisi: clean.kondisi,
+    kategori: clean.kategori,
     foto: input.foto,
     status_produk: 'menunggu_kurasi',
   };
 
   const measurementDoc: ProductMeasurementDoc = {
     id_produk: productId,
-    dada_cm: Math.round(input.dada_cm),
-    panjang_cm: Math.round(input.panjang_cm),
-    bahu_cm: Math.round(input.bahu_cm),
-    catatan: catatan || 'Ukuran diukur manual saat barang difoto.',
+    dada_cm: clean.dada_cm,
+    panjang_cm: clean.panjang_cm,
+    bahu_cm: clean.bahu_cm,
+    catatan: clean.catatan,
   };
 
   try {
@@ -192,7 +245,8 @@ export async function createProductForCuration(
       doc(db, COLLECTIONS.ACTIVITY_LOGS, `log_upload_${productId}`),
       {
         siapa: input.idPenjual,
-        aksi: `Unggah produk baru: ${judul}`,
+        aksi: `Unggah produk baru: ${clean.judul}`.slice(0, 200),
+        id_produk: productId,
         status_lama: '-',
         status_baru: 'menunggu_kurasi',
         waktu: serverTimestamp(),
@@ -210,6 +264,315 @@ export async function createProductForCuration(
     ...productDoc,
     measurement: measurementDoc,
   };
+}
+
+/**
+ * Mengambil ID produk milik penjual yang sedang memiliki pesanan berjalan (belum dibatalkan/refund).
+ */
+export async function fetchSellerTransactionProductIds(
+  sellerUid: string
+): Promise<Set<string>> {
+  const lockedIds = new Set<string>();
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, COLLECTIONS.ORDERS),
+        where('id_penjual', '==', sellerUid)
+      )
+    );
+    snap.docs.forEach((d) => {
+      const ord = d.data() as OrderDoc;
+      if (
+        ord.status_pesanan !== 'dibatalkan' &&
+        ord.status_pesanan !== 'refund'
+      ) {
+        lockedIds.add(ord.id_produk);
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COLLECTIONS.ORDERS);
+  }
+  return lockedIds;
+}
+
+async function hasRunningOrderForProduct(
+  productId: string,
+  sellerUid: string,
+  isAdmin: boolean
+): Promise<boolean> {
+  const q = isAdmin
+    ? query(
+        collection(db, COLLECTIONS.ORDERS),
+        where('id_produk', '==', productId)
+      )
+    : query(
+        collection(db, COLLECTIONS.ORDERS),
+        where('id_penjual', '==', sellerUid)
+      );
+
+  const snap = await getDocs(q);
+  return snap.docs.some((d) => {
+    const ord = d.data() as OrderDoc;
+    return (
+      ord.id_produk === productId &&
+      ord.status_pesanan !== 'dibatalkan' &&
+      ord.status_pesanan !== 'refund'
+    );
+  });
+}
+
+/**
+ * Memperbarui data produk & ukuran oleh pemilik produk atau Admin.
+ * Status tidak berubah kecuali produk berstatus 'ditolak' dikembalikan ke 'menunggu_kurasi'.
+ */
+export async function updateProductBySellerOrAdmin(
+  input: EditProductInput
+): Promise<ProductWithMeasurement> {
+  const clean = validateAndSanitizeProductFields(input);
+  const productRef = doc(db, COLLECTIONS.PRODUCTS, input.productId);
+  const measurementRef = doc(
+    db,
+    COLLECTIONS.PRODUCT_MEASUREMENTS,
+    input.productId
+  );
+
+  let existingProduct: ProductDoc;
+  let hasMeasurement = false;
+  try {
+    const prodSnap = await getDoc(productRef);
+    if (!prodSnap.exists()) {
+      throw new Error('Produk tidak ditemukan.');
+    }
+    existingProduct = prodSnap.data() as ProductDoc;
+
+    if (!input.isAdmin && existingProduct.id_penjual !== input.actorUid) {
+      throw new Error('Anda tidak memiliki izin untuk mengedit produk ini.');
+    }
+
+    if (!EDITABLE_STATUSES.includes(existingProduct.status_produk)) {
+      throw new Error(
+        'Produk sedang dalam transaksi atau sudah terjual sehingga tidak dapat diedit.'
+      );
+    }
+
+    const runningOrder = await hasRunningOrderForProduct(
+      input.productId,
+      existingProduct.id_penjual,
+      input.isAdmin
+    );
+    if (runningOrder) {
+      throw new Error(
+        'Produk sedang memiliki pesanan berjalan sehingga tidak dapat diedit.'
+      );
+    }
+
+    const mSnap = await getDoc(measurementRef);
+    hasMeasurement = mSnap.exists();
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes('permission')) {
+      throw error;
+    }
+    handleFirestoreError(
+      error,
+      OperationType.GET,
+      `${COLLECTIONS.PRODUCTS}/${input.productId}`
+    );
+  }
+
+  const nextStatus: StatusProduk =
+    existingProduct.status_produk === 'ditolak'
+      ? 'menunggu_kurasi'
+      : existingProduct.status_produk;
+
+  const priceChanged = existingProduct.harga !== clean.harga;
+  const actionText = (
+    priceChanged
+      ? `Edit produk ${input.productId} (harga: ${formatRupiah(existingProduct.harga)} -> ${formatRupiah(clean.harga)})`
+      : `Edit produk ${input.productId}`
+  ).slice(0, 200);
+
+  const measurementDoc: ProductMeasurementDoc = {
+    id_produk: input.productId,
+    dada_cm: clean.dada_cm,
+    panjang_cm: clean.panjang_cm,
+    bahu_cm: clean.bahu_cm,
+    catatan: clean.catatan,
+  };
+
+  const batch = writeBatch(db);
+  const productUpdates: Record<string, unknown> = {
+    judul: clean.judul,
+    deskripsi: clean.deskripsi,
+    harga: clean.harga,
+    kondisi: clean.kondisi,
+    kategori: clean.kategori,
+    foto: input.foto,
+  };
+
+  if (existingProduct.status_produk === 'ditolak') {
+    productUpdates.status_produk = 'menunggu_kurasi';
+    productUpdates.alasan_tolak = '';
+  }
+
+  batch.update(productRef, productUpdates);
+
+  if (hasMeasurement) {
+    batch.update(measurementRef, {
+      dada_cm: clean.dada_cm,
+      panjang_cm: clean.panjang_cm,
+      bahu_cm: clean.bahu_cm,
+      catatan: clean.catatan,
+    });
+  } else {
+    batch.set(measurementRef, measurementDoc);
+  }
+
+  const logPayload: Record<string, unknown> = {
+    siapa: input.actorUid,
+    aksi: actionText,
+    id_produk: input.productId,
+    status_lama: existingProduct.status_produk,
+    status_baru: nextStatus,
+    waktu: serverTimestamp(),
+  };
+  if (priceChanged) {
+    logPayload.harga_lama = existingProduct.harga;
+    logPayload.harga_baru = clean.harga;
+  }
+
+  batch.set(
+    doc(
+      db,
+      COLLECTIONS.ACTIVITY_LOGS,
+      `log_edit_${input.productId}_${Date.now()}`
+    ),
+    logPayload
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.PRODUCTS}/${input.productId}`
+    );
+  }
+
+  return {
+    ...existingProduct,
+    judul: clean.judul,
+    deskripsi: clean.deskripsi,
+    harga: clean.harga,
+    kondisi: clean.kondisi,
+    kategori: clean.kategori,
+    foto: input.foto,
+    status_produk: nextStatus,
+    alasan_tolak:
+      existingProduct.status_produk === 'ditolak'
+        ? ''
+        : existingProduct.alasan_tolak,
+    measurement: measurementDoc,
+  };
+}
+
+/**
+ * Menghapus produk, data ukuran, foto terlampir, dan mencatat penghapusan ke activity_logs.
+ */
+export async function deleteProductBySellerOrAdmin(
+  actorUid: string,
+  isAdmin: boolean,
+  productId: string
+): Promise<void> {
+  const productRef = doc(db, COLLECTIONS.PRODUCTS, productId);
+  const measurementRef = doc(db, COLLECTIONS.PRODUCT_MEASUREMENTS, productId);
+
+  let existingProduct: ProductDoc;
+  let hasMeasurement = false;
+  try {
+    const prodSnap = await getDoc(productRef);
+    if (!prodSnap.exists()) {
+      throw new Error('Produk tidak ditemukan.');
+    }
+    existingProduct = prodSnap.data() as ProductDoc;
+
+    if (!isAdmin && existingProduct.id_penjual !== actorUid) {
+      throw new Error('Anda tidak memiliki izin untuk menghapus produk ini.');
+    }
+
+    if (!EDITABLE_STATUSES.includes(existingProduct.status_produk)) {
+      throw new Error(
+        'Produk sedang dalam transaksi atau sudah terjual sehingga tidak dapat dihapus.'
+      );
+    }
+
+    const runningOrder = await hasRunningOrderForProduct(
+      productId,
+      existingProduct.id_penjual,
+      isAdmin
+    );
+    if (runningOrder) {
+      throw new Error(
+        'Produk sedang memiliki pesanan berjalan sehingga tidak dapat dihapus.'
+      );
+    }
+
+    const mSnap = await getDoc(measurementRef);
+    hasMeasurement = mSnap.exists();
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes('permission')) {
+      throw error;
+    }
+    handleFirestoreError(
+      error,
+      OperationType.GET,
+      `${COLLECTIONS.PRODUCTS}/${productId}`
+    );
+  }
+
+  const batch = writeBatch(db);
+
+  if (isAdmin) {
+    try {
+      const cartSnap = await getDocs(
+        query(
+          collection(db, COLLECTIONS.CARTS),
+          where('id_produk', '==', productId)
+        )
+      );
+      cartSnap.docs.forEach((cDoc) => batch.delete(cDoc.ref));
+    } catch {
+      // Abaikan jika gagal membaca keranjang; fetchAndCleanUserCart tetap membersihkan item hantu
+    }
+  }
+
+  if (hasMeasurement) {
+    batch.delete(measurementRef);
+  }
+  batch.delete(productRef);
+
+  batch.set(
+    doc(db, COLLECTIONS.ACTIVITY_LOGS, `log_del_${productId}_${Date.now()}`),
+    {
+      siapa: actorUid,
+      aksi: `Hapus produk ${productId}`.slice(0, 200),
+      id_produk: productId,
+      harga_lama: existingProduct.harga,
+      status_lama: existingProduct.status_produk,
+      status_baru: 'dihapus',
+      waktu: serverTimestamp(),
+    }
+  );
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `${COLLECTIONS.PRODUCTS}/${productId}`
+    );
+  }
 }
 
 /**

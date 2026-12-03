@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   getDoc,
   getDocs,
@@ -215,7 +216,10 @@ export async function fetchAndCleanUserCart(
     const prodSnap = await getDoc(
       doc(db, COLLECTIONS.PRODUCTS, entry.data.id_produk)
     );
-    if (!prodSnap.exists()) continue;
+    if (!prodSnap.exists()) {
+      await deleteDoc(doc(db, COLLECTIONS.CARTS, entry.id)).catch(() => {});
+      continue;
+    }
 
     const product = prodSnap.data() as ProductDoc;
     const cartTimeMs = entry.data.waktu_reservasi

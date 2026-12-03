@@ -414,7 +414,7 @@
         "aksi": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 120
+          "maxLength": 200
         },
         "status_lama": {
           "type": "string",
@@ -423,6 +423,16 @@
         "status_baru": {
           "type": "string",
           "maxLength": 60
+        },
+        "id_produk": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "harga_lama": {
+          "type": "number"
+        },
+        "harga_baru": {
+          "type": "number"
         },
         "waktu": {
           "type": "string",

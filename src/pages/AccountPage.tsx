@@ -141,7 +141,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   };
 
   const handleTestUnauthorizedAccess = async () => {
-    if (!user) return;
+    if (!user || user.peran !== 'admin') return;
     setTestingSecurity(true);
     setSecurityTestResult(null);
     try {
@@ -327,9 +327,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   }
 
   // Tampilan saat sudah login (Akun Saya)
+  const isAdmin = !authLoading && user.peran === 'admin';
   const isSeller = user.peran === 'penjual' || user.status_penjual === 'aktif';
+  const buyerOrders = orders.filter((ord) => ord.id_pembeli === user.id);
+  const incomingSellerOrders = orders.filter((ord) => ord.id_penjual === user.id);
+  const displayedOrders = isAdmin ? orders : buyerOrders;
   const roleLabel =
-    user.peran === 'admin'
+    isAdmin
       ? isSeller
         ? 'Admin & Penjual'
         : 'Admin / Kurator'
@@ -363,7 +367,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
-          {user.peran === 'admin' && onNavigateAdminCuration && (
+          {isAdmin && onNavigateAdminCuration && (
             <button
               type="button"
               onClick={onNavigateAdminCuration}
@@ -404,22 +408,22 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3">
           <h2 className="font-display text-xl text-[#2C2623]">
-            {user.peran === 'admin' ? 'Semua Pesanan (Admin)' : 'Pesanan Saya'}
+            {isAdmin ? 'Semua Pesanan (Admin)' : 'Pesanan Saya'}
           </h2>
           <p className="text-xs text-[#615751]">
-            {user.peran === 'admin'
+            {isAdmin
               ? 'Admin dapat membaca seluruh transaksi.'
-              : 'Hanya menampilkan pesanan milik akun Anda sesuai aturan keamanan Firestore.'}
+              : 'Menampilkan pesanan pembelian milik akun Anda.'}
           </p>
           {loadingData ? (
             <p className="text-sm text-[#615751]">Memuat pesanan...</p>
-          ) : orders.length === 0 ? (
+          ) : displayedOrders.length === 0 ? (
             <p className="text-sm text-[#615751]">
               Belum ada pesanan untuk akun ini.
             </p>
           ) : (
             <ul className="divide-y divide-[#E2D8C8] text-sm">
-              {orders.map((ord) => (
+              {displayedOrders.map((ord) => (
                 <li
                   key={ord.id}
                   className="py-2.5 flex items-center justify-between gap-4"
@@ -438,13 +442,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
         <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3">
           <h2 className="font-display text-xl text-[#2C2623]">
-            {user.peran === 'admin'
+            {isAdmin
               ? 'Semua Produk (Admin)'
               : isSeller
                 ? 'Produk Toko Saya'
                 : 'Area Penjual'}
           </h2>
-          {!isSeller && user.peran !== 'admin' ? (
+          {!isSeller && !isAdmin ? (
             <div className="space-y-3">
               <p className="text-sm text-[#615751] leading-relaxed">
                 Akun Anda saat ini hanya berperan sebagai Pembeli. Aktifkan mode penjual melalui menu Sell with Us untuk mengelola produk sendiri.
@@ -481,35 +485,72 @@ export const AccountPage: React.FC<AccountPageProps> = ({
         </div>
       </div>
 
-      {/* Pengujian Langsung Aturan Akses Firestore */}
-      <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3">
-        <div className="flex items-center gap-2 text-[#2C2623]">
-          <ShieldCheck className="w-5 h-5 text-[#8B1E24] shrink-0" />
-          <h2 className="font-display text-xl">
-            Uji Aturan Keamanan Database (Firestore Rules)
+      {/* Pesanan Masuk untuk Penjual (selain Admin yang sudah melihat semua pesanan) */}
+      {isSeller && !isAdmin && (
+        <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3">
+          <h2 className="font-display text-xl text-[#2C2623]">
+            Pesanan Masuk (Produk Saya)
           </h2>
-        </div>
-        <p className="text-sm text-[#615751] leading-relaxed">
-          Klik tombol di bawah untuk menguji permintaan baca langsung ke dokumen profil dan pesanan milik pengguna lain. Jika peran Anda bukan Admin, database Firestore wajib menolak permintaan tersebut.
-        </p>
-        <div className="flex flex-wrap items-center gap-4 pt-1">
-          <button
-            type="button"
-            disabled={testingSecurity}
-            onClick={handleTestUnauthorizedAccess}
-            className="px-4 py-2.5 text-sm font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] disabled:opacity-60 transition-colors cursor-pointer"
-          >
-            {testingSecurity
-              ? 'Menguji Akses...'
-              : 'Coba Akses Data Orang Lain'}
-          </button>
-          {securityTestResult && (
-            <p className="text-sm text-[#8B1E24] font-medium">
-              {securityTestResult}
+          <p className="text-xs text-[#615751]">
+            Daftar pesanan dari pembeli yang masuk ke produk yang Anda jual.
+          </p>
+          {loadingData ? (
+            <p className="text-sm text-[#615751]">Memuat pesanan masuk...</p>
+          ) : incomingSellerOrders.length === 0 ? (
+            <p className="text-sm text-[#615751]">
+              Belum ada pesanan yang masuk ke produk Anda.
             </p>
+          ) : (
+            <ul className="divide-y divide-[#E2D8C8] text-sm">
+              {incomingSellerOrders.map((ord) => (
+                <li
+                  key={ord.id}
+                  className="py-2.5 flex items-center justify-between gap-4"
+                >
+                  <span className="text-[#2C2623]">
+                    {ord.id} · Produk {ord.id_produk} · {ord.status_pesanan}
+                  </span>
+                  <span className="font-medium text-[#8B1E24] tabular-nums">
+                    {formatRupiah(ord.harga)}
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
         </div>
-      </div>
+      )}
+
+      {/* Pengujian Langsung Aturan Akses Firestore (hanya dirender untuk Admin) */}
+      {isAdmin && (
+        <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3">
+          <div className="flex items-center gap-2 text-[#2C2623]">
+            <ShieldCheck className="w-5 h-5 text-[#8B1E24] shrink-0" />
+            <h2 className="font-display text-xl">
+              Uji Aturan Keamanan Database (Firestore Rules)
+            </h2>
+          </div>
+          <p className="text-sm text-[#615751] leading-relaxed">
+            Klik tombol di bawah untuk menguji permintaan baca langsung ke dokumen profil dan pesanan milik pengguna lain.
+          </p>
+          <div className="flex flex-wrap items-center gap-4 pt-1">
+            <button
+              type="button"
+              disabled={testingSecurity}
+              onClick={handleTestUnauthorizedAccess}
+              className="px-4 py-2.5 text-sm font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              {testingSecurity
+                ? 'Menguji Akses...'
+                : 'Coba Akses Data Orang Lain'}
+            </button>
+            {securityTestResult && (
+              <p className="text-sm text-[#8B1E24] font-medium">
+                {securityTestResult}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 };

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Database, RefreshCw } from 'lucide-react';
 import { ProductDetailModal } from '../components/ProductDetailModal';
 import { ProductVisual } from '../components/ProductVisual';
+import { useAuth } from '../contexts/AuthContext';
 import {
   fetchActiveProductsFromFirestore,
   formatRupiah,
@@ -17,6 +18,7 @@ interface HomePageProps {
  * Halaman Beranda: menampilkan hero editorial dan daftar produk langsung dari Firestore.
  */
 export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
+  const { user, authLoading } = useAuth();
   const [products, setProducts] = useState<ProductWithMeasurement[]>([]);
   const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
@@ -25,6 +27,9 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
   const [selectedProduct, setSelectedProduct] =
     useState<ProductWithMeasurement | null>(null);
   const [heroImgError, setHeroImgError] = useState(false);
+
+  const isAdmin = !authLoading && user?.peran === 'admin';
+  const showEmptySkeleton = loading || (products.length === 0 && authLoading);
 
   const catalogRef = useRef<HTMLElement | null>(null);
 
@@ -48,6 +53,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
   }, [loadProducts]);
 
   const handleSeedDatabase = async () => {
+    if (!isAdmin) return;
     setSeeding(true);
     setErrorMessage(null);
     try {
@@ -201,8 +207,8 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
           </div>
         )}
 
-        {/* Status Memuat */}
-        {loading && (
+        {/* Status Memuat (tunggu authLoading jika produk kosong agar tampilan sesuai peran tidak berkedip) */}
+        {showEmptySkeleton && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
             {Array.from({ length: 6 }).map((_, idx) => (
               <div
@@ -218,38 +224,46 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
           </div>
         )}
 
-        {/* Status Database Terhubung tetapi Masih Kosong */}
-        {!loading && products.length === 0 && (
-          <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-8 sm:p-10 max-w-2xl space-y-5">
-            <div className="flex items-center gap-3 text-[#8B1E24]">
-              <Database className="w-5 h-5 shrink-0" />
-              <h3 className="font-display text-xl text-[#2C2623]">
-                Database Firestore Terhubung — Data Contoh Belum Diisi
-              </h3>
+        {/* Status Kosong: Admin melihat tombol isi data contoh, peran lain melihat pesan netral */}
+        {!loading && !authLoading && products.length === 0 && (
+          isAdmin ? (
+            <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-8 sm:p-10 max-w-2xl space-y-5">
+              <div className="flex items-center gap-3 text-[#8B1E24]">
+                <Database className="w-5 h-5 shrink-0" />
+                <h3 className="font-display text-xl text-[#2C2623]">
+                  Database Firestore Terhubung — Data Contoh Belum Diisi
+                </h3>
+              </div>
+              <p className="text-sm text-[#615751] leading-relaxed">
+                Koneksi ke koleksi <span className="font-medium text-[#2C2623]">products</span> di Firestore sudah aktif dan kosong. Karena Anda masuk sebagai Admin, klik tombol di bawah untuk mengisi 12 produk contoh, ukuran detail (cm), dan 3 akun contoh sekali saja.
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={seeding}
+                  onClick={handleSeedDatabase}
+                  className="px-5 py-2.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  {seeding
+                    ? 'Mengisi Data Contoh...'
+                    : 'Isi 12 Data Contoh ke Firestore'}
+                </button>
+                <button
+                  type="button"
+                  onClick={loadProducts}
+                  className="px-4 py-2.5 text-sm font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors cursor-pointer"
+                >
+                  Muat Ulang Data
+                </button>
+              </div>
             </div>
-            <p className="text-sm text-[#615751] leading-relaxed">
-              Koneksi ke koleksi <span className="font-medium text-[#2C2623]">products</span> di Firestore sudah aktif dan kosong. Karena aturan keamanan Firestore memblokir penulisan tanpa otorisasi Admin, klik tombol di bawah untuk mengisi 12 produk contoh, ukuran detail (cm), dan 3 akun contoh sekali saja.
-            </p>
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                disabled={seeding}
-                onClick={handleSeedDatabase}
-                className="px-5 py-2.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
-              >
-                {seeding
-                  ? 'Mengisi Data Contoh...'
-                  : 'Isi 12 Data Contoh ke Firestore'}
-              </button>
-              <button
-                type="button"
-                onClick={loadProducts}
-                className="px-4 py-2.5 text-sm font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors cursor-pointer"
-              >
-                Muat Ulang Data
-              </button>
+          ) : (
+            <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-8 sm:p-10 max-w-2xl">
+              <p className="text-sm text-[#615751]">
+                Belum ada produk yang tersedia.
+              </p>
             </div>
-          </div>
+          )
         )}
 
         {/* Grid Produk Aktif */}

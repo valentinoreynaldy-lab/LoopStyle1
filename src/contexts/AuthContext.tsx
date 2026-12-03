@@ -62,6 +62,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         setAuthLoading(false);
         return;
       }
+      setAuthLoading(true);
       await loadForUid(
         firebaseUser.uid,
         firebaseUser.email,

@@ -134,6 +134,9 @@ export interface ActivityLogDoc {
   aksi: string;
   status_lama: string;
   status_baru: string;
+  id_produk?: string;
+  harga_lama?: number;
+  harga_baru?: number;
   waktu: Timestamp;
 }
 

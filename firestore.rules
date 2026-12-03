@@ -76,11 +76,15 @@ service cloud.firestore {
         isValidId(data.id_penjual) &&
         data.judul is string && data.judul.size() >= 3 && data.judul.size() <= 120 &&
         data.deskripsi is string && data.deskripsi.size() >= 5 && data.deskripsi.size() <= 1000 &&
-        data.harga is number && data.harga >= 10000 && data.harga <= 50000000 &&
+        data.harga is number && data.harga > 0 && data.harga <= 50000000 &&
         data.kondisi is number && data.kondisi >= 1 && data.kondisi <= 10 &&
         data.kategori is string && data.kategori.size() >= 2 && data.kategori.size() <= 50 &&
         data.foto is list && data.foto.size() >= 1 && data.foto.size() <= 5 &&
-        data.foto[0] is string && data.foto[0].size() <= 350000 &&
+        data.foto[0] is string && data.foto[0].size() >= 1 && data.foto[0].size() <= 350000 &&
+        (!(data.foto.size() > 1) || (data.foto[1] is string && data.foto[1].size() >= 1 && data.foto[1].size() <= 350000)) &&
+        (!(data.foto.size() > 2) || (data.foto[2] is string && data.foto[2].size() >= 1 && data.foto[2].size() <= 350000)) &&
+        (!(data.foto.size() > 3) || (data.foto[3] is string && data.foto[3].size() >= 1 && data.foto[3].size() <= 350000)) &&
+        (!(data.foto.size() > 4) || (data.foto[4] is string && data.foto[4].size() >= 1 && data.foto[4].size() <= 350000)) &&
         data.status_produk in ['menunggu_kurasi', 'aktif', 'direservasi', 'terjual', 'ditolak'] &&
         (!('catatan_kurator' in data) || (data.catatan_kurator is string && data.catatan_kurator.size() <= 400)) &&
         (!('alasan_tolak' in data) || (data.alasan_tolak is string && data.alasan_tolak.size() <= 400)) &&
@@ -177,11 +181,17 @@ service cloud.firestore {
 
     function isValidActivityLog(data) {
       return data.keys().hasAll(['siapa', 'aksi', 'status_lama', 'status_baru', 'waktu']) &&
-        data.keys().hasOnly(['siapa', 'aksi', 'status_lama', 'status_baru', 'waktu']) &&
+        data.keys().hasOnly([
+          'siapa', 'aksi', 'status_lama', 'status_baru', 'waktu',
+          'id_produk', 'harga_lama', 'harga_baru'
+        ]) &&
         data.siapa is string && data.siapa.size() >= 1 && data.siapa.size() <= 128 &&
-        data.aksi is string && data.aksi.size() >= 1 && data.aksi.size() <= 120 &&
+        data.aksi is string && data.aksi.size() >= 1 && data.aksi.size() <= 200 &&
         data.status_lama is string && data.status_lama.size() <= 60 &&
         data.status_baru is string && data.status_baru.size() <= 60 &&
+        (!('id_produk' in data) || isValidId(data.id_produk)) &&
+        (!('harga_lama' in data) || (data.harga_lama is number && data.harga_lama >= 0)) &&
+        (!('harga_baru' in data) || (data.harga_baru is number && data.harga_baru >= 0)) &&
         data.waktu is timestamp;
     }
 
@@ -257,14 +267,28 @@ service cloud.firestore {
       );
       allow update: if isValidId(productId) && isSignedIn() && isValidProduct(incoming()) && (
         isAdmin() ||
-        // Penjual mengedit detail produk miliknya yang belum terjual
+        // Penjual mengedit detail produk miliknya yang berstatus menunggu_kurasi atau aktif (status tidak berubah)
         (
           isSellerUser() &&
           existing().id_penjual == request.auth.uid &&
+          existing().status_produk in ['menunggu_kurasi', 'aktif'] &&
           incoming().id == existing().id &&
           incoming().id_penjual == existing().id_penjual &&
-          existing().status_produk != 'terjual' &&
+          incoming().status_produk == existing().status_produk &&
           incoming().diff(existing()).affectedKeys().hasOnly(['judul', 'deskripsi', 'harga', 'kondisi', 'kategori', 'foto'])
+        ) ||
+        // Penjual mengedit produk yang ditolak admin -> status otomatis kembali ke menunggu_kurasi
+        (
+          isSellerUser() &&
+          existing().id_penjual == request.auth.uid &&
+          existing().status_produk == 'ditolak' &&
+          incoming().id == existing().id &&
+          incoming().id_penjual == existing().id_penjual &&
+          incoming().status_produk == 'menunggu_kurasi' &&
+          (!('alasan_tolak' in incoming()) || incoming().alasan_tolak == '') &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'judul', 'deskripsi', 'harga', 'kondisi', 'kategori', 'foto', 'status_produk', 'alasan_tolak'
+          ])
         ) ||
         // Pembeli mereservasi produk aktif (atau reservasi lama yang sudah kedaluwarsa), dilarang membeli produk sendiri
         (
@@ -318,7 +342,11 @@ service cloud.firestore {
       );
       allow delete: if isValidId(productId) && (
         isAdmin() ||
-        (isSellerUser() && existing().id_penjual == request.auth.uid && existing().status_produk != 'terjual')
+        (
+          isSellerUser() &&
+          existing().id_penjual == request.auth.uid &&
+          existing().status_produk in ['menunggu_kurasi', 'aktif', 'ditolak']
+        )
       );
     }
 
@@ -337,11 +365,21 @@ service cloud.firestore {
         isAdmin() ||
         (
           incoming().id_produk == existing().id_produk &&
+          exists(/databases/$(database)/documents/products/$(existing().id_produk)) &&
           get(/databases/$(database)/documents/products/$(existing().id_produk)).data.id_penjual == request.auth.uid &&
+          get(/databases/$(database)/documents/products/$(existing().id_produk)).data.status_produk in ['menunggu_kurasi', 'aktif', 'ditolak'] &&
           incoming().diff(existing()).affectedKeys().hasOnly(['dada_cm', 'panjang_cm', 'bahu_cm', 'catatan'])
         )
       );
-      allow delete: if isValidId(measurementId) && isAdmin();
+      allow delete: if isValidId(measurementId) && (
+        isAdmin() ||
+        (
+          isSellerUser() &&
+          exists(/databases/$(database)/documents/products/$(existing().id_produk)) &&
+          get(/databases/$(database)/documents/products/$(existing().id_produk)).data.id_penjual == request.auth.uid &&
+          get(/databases/$(database)/documents/products/$(existing().id_produk)).data.status_produk in ['menunggu_kurasi', 'aktif', 'ditolak']
+        )
+      );
     }
 
     // 4. carts
@@ -482,6 +520,7 @@ service cloud.firestore {
     match /activity_logs/{logId} {
       allow get, list: if isAdmin();
       allow create: if isValidId(logId) && isSignedIn() && isValidActivityLog(incoming()) &&
+        (incoming().siapa == request.auth.uid || isAdmin()) &&
         incoming().waktu == request.time;
       allow update, delete: if isValidId(logId) && isAdmin();
     }
