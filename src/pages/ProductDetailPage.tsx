@@ -1,0 +1,289 @@
+import React, { useState } from 'react';
+import { ArrowLeft, CheckCircle2, ShoppingBag } from 'lucide-react';
+import { ProductVisual } from '../components/ProductVisual';
+import { useAuth } from '../contexts/AuthContext';
+import { reserveProductInCart } from '../services/cartCheckoutService';
+import { formatRupiah } from '../services/catalogService';
+import { ProductWithMeasurement } from '../types/database';
+import { isSafeImageSrc } from '../utils/sanitize';
+
+interface ProductDetailPageProps {
+  product: ProductWithMeasurement;
+  onBack: () => void;
+  onRequireAuth: () => void;
+  onOpenCart: () => void;
+  onCartChanged: () => void;
+}
+
+/**
+ * Halaman Detail Produk: menampilkan galeri beberapa foto, tabel ukuran aktual (cm),
+ * catatan kurator, tanda Verified by Curator, dan tombol Tambah ke Keranjang (reservasi 15 menit).
+ */
+export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
+  product,
+  onBack,
+  onRequireAuth,
+  onOpenCart,
+  onCartChanged,
+}) => {
+  const { user } = useAuth();
+  const safePhotos = product.foto.filter((f) => isSafeImageSrc(f));
+  const photos = safePhotos.length > 0 ? safePhotos : ['svg:scarf'];
+
+  const [activePhotoIndex, setActivePhotoIndex] = useState(0);
+  const [currentStatus, setCurrentStatus] = useState(product.status_produk);
+  const [addingCart, setAddingCart] = useState(false);
+  const [cartFeedback, setCartFeedback] = useState<string | null>(null);
+  const [cartError, setCartError] = useState<string | null>(null);
+
+  const measurement = product.measurement;
+  const activePhoto = photos[activePhotoIndex] || photos[0];
+  const isVerifiedCurated = currentStatus === 'aktif' || currentStatus === 'direservasi';
+  const isOwnProduct = Boolean(user && user.id === product.id_penjual);
+
+  const handleAddToCart = async () => {
+    if (!user) {
+      onRequireAuth();
+      return;
+    }
+
+    setAddingCart(true);
+    setCartFeedback(null);
+    setCartError(null);
+    try {
+      await reserveProductInCart(user.id, product.id);
+      setCurrentStatus('direservasi');
+      onCartChanged();
+      setCartFeedback(
+        'Produk berhasil direservasi selama 15 menit dan ditambahkan ke keranjang.'
+      );
+    } catch (err) {
+      setCartError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menambahkan produk ke keranjang.'
+      );
+    } finally {
+      setAddingCart(false);
+    }
+  };
+
+  return (
+    <section className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-8">
+      <div>
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex items-center gap-2 text-sm font-medium text-[#615751] hover:text-[#2C2623] transition-colors cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>Kembali ke Katalog</span>
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
+        {/* Galeri Foto (Kiri) */}
+        <div className="lg:col-span-6 space-y-3">
+          <div className="border border-[#E2D8C8] bg-[#FAF6EE] overflow-hidden">
+            <ProductVisual
+              foto={activePhoto}
+              judul={product.judul}
+              kategori={product.kategori}
+            />
+          </div>
+
+          {photos.length > 1 && (
+            <div className="grid grid-cols-5 gap-2.5">
+              {photos.map((src, idx) => {
+                const isSelected = idx === activePhotoIndex;
+                return (
+                  <button
+                    key={`${product.id}_thumb_${idx}`}
+                    type="button"
+                    onClick={() => setActivePhotoIndex(idx)}
+                    aria-label={`Lihat foto ${idx + 1}`}
+                    className={`border overflow-hidden transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'border-[#8B1E24]'
+                        : 'border-[#E2D8C8] hover:border-[#2C2623]'
+                    }`}
+                  >
+                    <ProductVisual
+                      foto={src}
+                      judul={`${product.judul} ${idx + 1}`}
+                      kategori={product.kategori}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Modul Informasi & Pembelian (Kanan) */}
+        <div className="lg:col-span-6 space-y-6">
+          <div className="space-y-3 border-b border-[#E2D8C8] pb-6">
+            <div className="text-xs text-[#615751] flex flex-wrap items-center gap-2">
+              <span>{product.kategori}</span>
+              <span aria-hidden="true">·</span>
+              <span>Kondisi {product.kondisi}/10</span>
+              <span aria-hidden="true">·</span>
+              <span>Status: {currentStatus}</span>
+            </div>
+
+            <h1 className="font-display text-3xl sm:text-4xl text-[#2C2623] leading-tight">
+              {product.judul}
+            </h1>
+
+            <p className="text-2xl font-semibold text-[#8B1E24] tabular-nums">
+              {formatRupiah(product.harga)}
+            </p>
+
+            {isVerifiedCurated && (
+              <div className="pt-1 flex items-center gap-2 text-xs font-medium text-[#2C2623]">
+                <CheckCircle2 className="w-4 h-4 text-[#8B1E24] shrink-0" />
+                <span>Verified by Curator</span>
+              </div>
+            )}
+          </div>
+
+          {/* Deskripsi */}
+          <div className="space-y-2">
+            <h2 className="text-xs tracking-wider uppercase text-[#615751]">
+              Deskripsi Produk
+            </h2>
+            <p className="text-sm sm:text-base text-[#2C2623] leading-relaxed">
+              {product.deskripsi}
+            </p>
+          </div>
+
+          {/* Catatan Kurator */}
+          <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-4 space-y-1.5">
+            <p className="text-xs tracking-wider uppercase text-[#615751]">
+              Catatan Kurator
+            </p>
+            <p className="text-sm text-[#2C2623] leading-relaxed">
+              {product.catatan_kurator ||
+                'Lolos pemeriksaan kurator: bahan, jahitan, dan kebersihan sesuai standar loopstyle.'}
+            </p>
+          </div>
+
+          {/* Tabel Ukuran Aktual (cm) */}
+          {measurement && (
+            <div className="space-y-3">
+              <h2 className="text-xs tracking-wider uppercase text-[#615751]">
+                Tabel Ukuran Aktual (cm)
+              </h2>
+              <div className="border border-[#E2D8C8] bg-[#FAF6EE] overflow-hidden">
+                <table className="w-full text-sm text-left">
+                  <thead className="border-b border-[#E2D8C8] bg-[#EDE5D7] text-xs text-[#615751]">
+                    <tr>
+                      <th className="py-2.5 px-4 font-medium">Bagian Ukur</th>
+                      <th className="py-2.5 px-4 font-medium text-right">
+                        Ukuran Aktual
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2D8C8]">
+                    <tr>
+                      <td className="py-2.5 px-4 text-[#2C2623]">
+                        Lingkar / Lebar Dada
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-medium text-[#2C2623] tabular-nums">
+                        {measurement.dada_cm} cm
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 px-4 text-[#2C2623]">Panjang</td>
+                      <td className="py-2.5 px-4 text-right font-medium text-[#2C2623] tabular-nums">
+                        {measurement.panjang_cm} cm
+                      </td>
+                    </tr>
+                    <tr>
+                      <td className="py-2.5 px-4 text-[#2C2623]">
+                        Lebar Bahu / Sisi
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-medium text-[#2C2623] tabular-nums">
+                        {measurement.bahu_cm} cm
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p className="text-xs text-[#615751] leading-relaxed">
+                Catatan kondisi & ukuran: {measurement.catatan}
+              </p>
+            </div>
+          )}
+
+          {/* Tombol Aksi */}
+          <div className="pt-2 space-y-3">
+            {isOwnProduct && (
+              <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-3 text-sm text-[#615751]">
+                Ini adalah produk Anda sendiri sehingga tidak dapat dibeli dengan akun yang sama.
+              </div>
+            )}
+
+            {cartFeedback && (
+              <div className="border border-[#2C2623] bg-[#FAF6EE] p-3.5 text-sm text-[#2C2623] flex flex-wrap items-center justify-between gap-3">
+                <span>{cartFeedback}</span>
+                <button
+                  type="button"
+                  onClick={onOpenCart}
+                  className="text-xs font-semibold text-[#8B1E24] hover:underline cursor-pointer"
+                >
+                  Buka Keranjang
+                </button>
+              </div>
+            )}
+
+            {cartError && (
+              <div
+                role="alert"
+                className="border border-[#8B1E24] bg-[#FAF6EE] p-3 text-sm text-[#8B1E24]"
+              >
+                {cartError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={
+                  addingCart ||
+                  isOwnProduct ||
+                  currentStatus === 'terjual' ||
+                  currentStatus === 'menunggu_kurasi' ||
+                  currentStatus === 'ditolak'
+                }
+                onClick={handleAddToCart}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-8 py-3.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                <span>
+                  {addingCart
+                    ? 'Mereservasi...'
+                    : isOwnProduct
+                      ? 'Produk Milik Anda'
+                      : !user
+                        ? 'Masuk untuk Tambah ke Keranjang'
+                        : 'Tambah ke Keranjang'}
+                </span>
+              </button>
+
+              {cartFeedback && (
+                <button
+                  type="button"
+                  onClick={onOpenCart}
+                  className="w-full sm:w-auto px-6 py-3.5 text-sm font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] transition-colors cursor-pointer"
+                >
+                  Lihat Keranjang
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};

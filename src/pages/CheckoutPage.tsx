@@ -1,0 +1,386 @@
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, CheckCircle2, Clock, ShieldCheck } from 'lucide-react';
+import {
+  MARKETPLACE_CONFIG,
+  PAYMENT_METHODS,
+} from '../config/marketplaceConfig';
+import { useAuth } from '../contexts/AuthContext';
+import {
+  calculateCartTotals,
+  CartItemWithProduct,
+  MetodePembayaran,
+  submitCheckoutAtomic,
+} from '../services/cartCheckoutService';
+import { formatRupiah } from '../services/catalogService';
+import { OrderDoc } from '../types/database';
+
+interface CheckoutPageProps {
+  items: CartItemWithProduct[];
+  onBackToCart: () => void;
+  onCartUpdated: (nextCount: number) => void;
+  onNavigateAccount: () => void;
+}
+
+function formatCountdown(remainingMs: number): string {
+  const totalSec = Math.max(0, Math.floor(remainingMs / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+/**
+ * Halaman Checkout: form nama & alamat pengiriman, rincian biaya (harga + ongkir),
+ * pilihan pembayaran simulasi, Escrow Guarantee, dan tombol Bayar Sekarang (menunggu_bayar).
+ */
+export const CheckoutPage: React.FC<CheckoutPageProps> = ({
+  items,
+  onBackToCart,
+  onCartUpdated,
+  onNavigateAccount,
+}) => {
+  const { user } = useAuth();
+  const [namaPenerima, setNamaPenerima] = useState(user?.nama || '');
+  const [alamatPengiriman, setAlamatPengiriman] = useState('');
+  const [metodePembayaran, setMetodePembayaran] =
+    useState<MetodePembayaran>('QRIS');
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [createdOrders, setCreatedOrders] = useState<OrderDoc[] | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    if (user && !namaPenerima) {
+      setNamaPenerima(user.nama);
+    }
+  }, [user, namaPenerima]);
+
+  useEffect(() => {
+    if (createdOrders || items.length === 0) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [createdOrders, items.length]);
+
+  const shortestExpiryMs = items.reduce(
+    (min, it) => Math.min(min, it.expiresAtMs),
+    Infinity
+  );
+  const remainingMs =
+    shortestExpiryMs === Infinity ? 0 : Math.max(0, shortestExpiryMs - nowMs);
+  const isExpired = items.length > 0 && remainingMs <= 0;
+
+  const totals = calculateCartTotals(items);
+
+  const handlePlaceOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+
+    setErrorMsg(null);
+    if (isExpired) {
+      setErrorMsg(
+        'Waktu reservasi 15 menit telah habis. Kembali ke Keranjang untuk mereservasi ulang.'
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const orders = await submitCheckoutAtomic({
+        buyerUid: user.id,
+        items,
+        namaPenerima,
+        alamatPengiriman,
+        metodePembayaran,
+      });
+      setCreatedOrders(orders);
+      onCartUpdated(0);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Gagal memproses checkout.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (createdOrders) {
+    const totalTagihan = createdOrders.reduce(
+      (sum, o) => sum + o.harga + o.ongkir,
+      0
+    );
+
+    return (
+      <section className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 sm:py-16">
+        <div className="max-w-2xl border border-[#E2D8C8] bg-[#FAF6EE] p-8 sm:p-10 space-y-6">
+          <div className="flex items-start gap-3">
+            <CheckCircle2 className="w-6 h-6 text-[#8B1E24] shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="text-xs tracking-wider uppercase text-[#615751]">
+                Pesanan Berhasil Dibuat
+              </p>
+              <h1 className="font-display text-3xl text-[#2C2623]">
+                Menunggu Pembayaran Simulasi
+              </h1>
+            </div>
+          </div>
+
+          <p className="text-sm text-[#615751] leading-relaxed">
+            Pesanan Anda telah tercatat di database dengan status{' '}
+            <span className="font-semibold text-[#8B1E24]">menunggu_bayar</span>.
+            Simulasi pembayaran dan escrow akan dilanjutkan di tahap berikutnya.
+          </p>
+
+          <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-4 space-y-2 text-sm">
+            {createdOrders.map((ord) => (
+              <div
+                key={ord.id}
+                className="flex items-center justify-between gap-4 border-b border-[#E2D8C8] last:border-b-0 pb-2 last:pb-0"
+              >
+                <span className="text-[#2C2623]">
+                  {ord.id} · {ord.status_pesanan}
+                </span>
+                <span className="font-medium text-[#2C2623] tabular-nums">
+                  {formatRupiah(ord.harga + ord.ongkir)}
+                </span>
+              </div>
+            ))}
+            <div className="pt-2 border-t border-[#E2D8C8] flex items-center justify-between font-semibold">
+              <span>Total Tagihan ({metodePembayaran})</span>
+              <span className="text-[#8B1E24] tabular-nums">
+                {formatRupiah(totalTagihan)}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={onNavigateAccount}
+              className="px-6 py-3 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors cursor-pointer"
+            >
+              Lihat Pesanan di Akun Saya
+            </button>
+            <button
+              type="button"
+              onClick={onBackToCart}
+              className="px-5 py-3 text-sm font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] transition-colors cursor-pointer"
+            >
+              Kembali ke Keranjang
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="max-w-[1200px] mx-auto px-4 sm:px-6 py-10 sm:py-14 space-y-8">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-[#E2D8C8] pb-6">
+        <div className="space-y-1.5">
+          <button
+            type="button"
+            onClick={onBackToCart}
+            className="inline-flex items-center gap-2 text-xs font-medium text-[#615751] hover:text-[#2C2623] transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Kembali ke Keranjang</span>
+          </button>
+          <h1 className="font-display text-3xl sm:text-4xl text-[#2C2623]">
+            Checkout Pesanan
+          </h1>
+        </div>
+
+        <div className="inline-flex items-center gap-2 border border-[#E2D8C8] bg-[#FAF6EE] px-4 py-2 text-xs font-medium text-[#2C2623] tabular-nums self-start sm:self-auto">
+          <Clock className="w-4 h-4 text-[#8B1E24]" />
+          <span>
+            {isExpired
+              ? 'Reservasi habis'
+              : `Sisa waktu reservasi: ${formatCountdown(remainingMs)}`}
+          </span>
+        </div>
+      </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="border border-[#8B1E24] bg-[#FAF6EE] p-4 text-sm text-[#8B1E24]"
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      <form
+        onSubmit={handlePlaceOrder}
+        className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start"
+      >
+        {/* Kiri: Alamat & Metode Pembayaran */}
+        <div className="lg:col-span-7 space-y-6">
+          <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-4">
+            <h2 className="font-display text-2xl text-[#2C2623]">
+              Informasi Pengiriman
+            </h2>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="chk-nama"
+                className="block text-xs font-medium text-[#2C2623]"
+              >
+                Nama Penerima
+              </label>
+              <input
+                id="chk-nama"
+                type="text"
+                required
+                minLength={2}
+                maxLength={100}
+                value={namaPenerima}
+                onChange={(e) => setNamaPenerima(e.target.value)}
+                placeholder="Nama lengkap penerima"
+                className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="chk-alamat"
+                className="block text-xs font-medium text-[#2C2623]"
+              >
+                Alamat Pengiriman Lengkap
+              </label>
+              <textarea
+                id="chk-alamat"
+                required
+                minLength={10}
+                maxLength={400}
+                rows={3}
+                value={alamatPengiriman}
+                onChange={(e) => setAlamatPengiriman(e.target.value)}
+                placeholder="Nama jalan, nomor rumah, kecamatan, kota, dan kode pos"
+                className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+              />
+            </div>
+          </div>
+
+          <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-4">
+            <h2 className="font-display text-2xl text-[#2C2623]">
+              Pilihan Pembayaran (Simulasi)
+            </h2>
+
+            <div className="space-y-3">
+              {PAYMENT_METHODS.map((method) => {
+                const selected = metodePembayaran === method.id;
+                return (
+                  <label
+                    key={method.id}
+                    className={`flex items-start gap-3 p-4 border cursor-pointer transition-colors ${
+                      selected
+                        ? 'border-[#8B1E24] bg-[#F5F0E6]'
+                        : 'border-[#E2D8C8] bg-transparent hover:border-[#2C2623]'
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="metode_pembayaran"
+                      value={method.id}
+                      checked={selected}
+                      onChange={() => setMetodePembayaran(method.id)}
+                      className="mt-1 accent-[#8B1E24]"
+                    />
+                    <div>
+                      <p className="text-sm font-semibold text-[#2C2623]">
+                        {method.label}
+                      </p>
+                      <p className="text-xs text-[#615751]">
+                        {method.description}
+                      </p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Escrow Guarantee */}
+          <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 flex items-start gap-4">
+            <ShieldCheck className="w-6 h-6 text-[#8B1E24] shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h3 className="font-display text-lg text-[#2C2623]">
+                Escrow Guarantee
+              </h3>
+              <p className="text-xs sm:text-sm text-[#615751] leading-relaxed">
+                Dana simulasi Anda ditahan oleh loopstyle sampai barang diterima dengan baik sesuai deskripsi dan ukuran. Penjual baru menerima pencairan dana (setelah komisi 10%) setelah transaksi selesai.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Kanan: Ringkasan Pesanan & Rincian Biaya */}
+        <aside className="lg:col-span-5 border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-5">
+          <h2 className="font-display text-2xl text-[#2C2623]">
+            Ringkasan Pesanan
+          </h2>
+
+          <ul className="divide-y divide-[#E2D8C8] text-sm">
+            {items.map((item) => (
+              <li
+                key={item.cartId}
+                className="py-3 flex items-start justify-between gap-4"
+              >
+                <div className="min-w-0">
+                  <p className="font-medium text-[#2C2623] truncate">
+                    {item.product.judul}
+                  </p>
+                  <p className="text-xs text-[#615751]">
+                    Penjual: {item.product.id_penjual}
+                  </p>
+                </div>
+                <span className="font-medium text-[#2C2623] tabular-nums shrink-0">
+                  {formatRupiah(item.product.harga)}
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="space-y-2.5 text-sm border-t border-b border-[#E2D8C8] py-4">
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-[#615751]">Subtotal Harga</span>
+              <span className="text-[#2C2623] tabular-nums">
+                {formatRupiah(totals.subtotal)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-[#615751]">
+                Ongkir Simulasi ({totals.sellerCount} penjual ×{' '}
+                {formatRupiah(MARKETPLACE_CONFIG.ONGKIR_PER_PENJUAL_RP)})
+              </span>
+              <span className="text-[#2C2623] tabular-nums">
+                {formatRupiah(totals.shippingTotal)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-[#615751]">Biaya Layanan</span>
+              <span className="text-[#2C2623]">Rp 0</span>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            <span className="text-base font-semibold text-[#2C2623]">
+              Total Pembayaran
+            </span>
+            <span className="text-2xl font-semibold text-[#8B1E24] tabular-nums">
+              {formatRupiah(totals.grandTotal)}
+            </span>
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting || isExpired || items.length === 0}
+            className="w-full py-3.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+          >
+            {submitting ? 'Membuat Pesanan...' : 'Bayar Sekarang'}
+          </button>
+        </aside>
+      </form>
+    </section>
+  );
+};

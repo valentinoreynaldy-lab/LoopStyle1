@@ -1,0 +1,481 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Akun pengguna marketplace loopstyle (pembeli, penjual, atau admin/kurator).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID unik pengguna",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nama": {
+          "type": "string",
+          "description": "Nama lengkap pengguna",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Alamat email pengguna",
+          "maxLength": 150
+        },
+        "peran": {
+          "type": "string",
+          "enum": ["pembeli", "penjual", "admin"],
+          "description": "Peran pengguna di marketplace"
+        },
+        "status_penjual": {
+          "type": "string",
+          "enum": ["nonaktif", "menunggu_verifikasi", "aktif"],
+          "description": "Status aktivasi mode penjual"
+        },
+        "rekening_simulasi": {
+          "type": "string",
+          "description": "Nomor rekening bank simulasi untuk pencairan dana penjual",
+          "maxLength": 80
+        }
+      },
+      "required": ["id", "nama", "email", "peran", "status_penjual", "rekening_simulasi"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Produk fashion preloved/thrift di katalog loopstyle.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID unik produk",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id_penjual": {
+          "type": "string",
+          "description": "ID penjual pemilik produk",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "judul": {
+          "type": "string",
+          "description": "Nama/judul produk preloved",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "deskripsi": {
+          "type": "string",
+          "description": "Deskripsi kondisi dan detail bahan produk",
+          "minLength": 5,
+          "maxLength": 1000
+        },
+        "harga": {
+          "type": "number",
+          "description": "Harga produk dalam Rupiah"
+        },
+        "kondisi": {
+          "type": "number",
+          "description": "Skala kondisi barang 1 sampai 10"
+        },
+        "kategori": {
+          "type": "string",
+          "description": "Kategori pakaian atau aksesori",
+          "minLength": 2,
+          "maxLength": 50
+        },
+        "foto": {
+          "type": "array",
+          "description": "Daftar path atau placeholder foto produk"
+        },
+        "status_produk": {
+          "type": "string",
+          "enum": ["menunggu_kurasi", "aktif", "direservasi", "terjual", "ditolak"],
+          "description": "Status baku produk"
+        },
+        "catatan_kurator": {
+          "type": "string",
+          "description": "Catatan verifikasi dari kurator saat produk disetujui",
+          "maxLength": 400
+        },
+        "alasan_tolak": {
+          "type": "string",
+          "description": "Alasan penolakan dari kurator jika produk ditolak",
+          "maxLength": 400
+        },
+        "id_pereservasi": {
+          "type": "string",
+          "description": "ID pengguna yang sedang mereservasi produk",
+          "maxLength": 128
+        },
+        "reservasi_hingga": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Batas akhir waktu reservasi 15 menit"
+        }
+      },
+      "required": [
+        "id",
+        "id_penjual",
+        "judul",
+        "deskripsi",
+        "harga",
+        "kondisi",
+        "kategori",
+        "foto",
+        "status_produk"
+      ]
+    },
+    "ProductMeasurement": {
+      "title": "ProductMeasurement",
+      "description": "Detail ukuran pakaian dalam sentimeter dan catatan kondisi fisik.",
+      "type": "object",
+      "properties": {
+        "id_produk": {
+          "type": "string",
+          "description": "Referensi ID produk",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "dada_cm": {
+          "type": "number",
+          "description": "Lebar/lingkar dada dalam cm"
+        },
+        "panjang_cm": {
+          "type": "number",
+          "description": "Panjang pakaian dalam cm"
+        },
+        "bahu_cm": {
+          "type": "number",
+          "description": "Lebar bahu dalam cm"
+        },
+        "catatan": {
+          "type": "string",
+          "description": "Catatan ukuran dan kondisi fisik barang",
+          "maxLength": 400
+        }
+      },
+      "required": ["id_produk", "dada_cm", "panjang_cm", "bahu_cm", "catatan"]
+    },
+    "Cart": {
+      "title": "Cart",
+      "description": "Item keranjang dengan waktu reservasi sementara.",
+      "type": "object",
+      "properties": {
+        "id_pengguna": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id_produk": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "waktu_reservasi": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id_pengguna", "id_produk", "waktu_reservasi"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Transaksi pesanan preloved dengan sistem escrow dan komisi 10%.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id_pembeli": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id_penjual": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id_produk": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "harga": {
+          "type": "number"
+        },
+        "ongkir": {
+          "type": "number"
+        },
+        "komisi": {
+          "type": "number"
+        },
+        "status_pesanan": {
+          "type": "string",
+          "enum": [
+            "menunggu_bayar",
+            "dibayar",
+            "dikirim",
+            "diterima",
+            "selesai",
+            "dibatalkan",
+            "sengketa",
+            "refund"
+          ]
+        },
+        "waktu_dibuat": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "nama_penerima": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "alamat_pengiriman": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "metode_pembayaran": {
+          "type": "string",
+          "enum": ["QRIS", "Virtual Account", "E-Wallet"]
+        }
+      },
+      "required": [
+        "id",
+        "id_pembeli",
+        "id_penjual",
+        "id_produk",
+        "harga",
+        "ongkir",
+        "komisi",
+        "status_pesanan",
+        "waktu_dibuat"
+      ]
+    },
+    "Escrow": {
+      "title": "Escrow",
+      "description": "Catatan penahanan dana simulasi (escrow) hingga barang diterima.",
+      "type": "object",
+      "properties": {
+        "id_order": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "jumlah": {
+          "type": "number"
+        },
+        "status_dana": {
+          "type": "string",
+          "enum": ["ditahan", "dicairkan", "dikembalikan"]
+        }
+      },
+      "required": ["id_order", "jumlah", "status_dana"]
+    },
+    "Shipment": {
+      "title": "Shipment",
+      "description": "Data pengiriman simulasi untuk pesanan.",
+      "type": "object",
+      "properties": {
+        "id_order": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "kurir": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "nomor_resi": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "status_kirim": {
+          "type": "string",
+          "maxLength": 60
+        }
+      },
+      "required": ["id_order", "kurir", "nomor_resi", "status_kirim"]
+    },
+    "Dispute": {
+      "title": "Dispute",
+      "description": "Laporan sengketa pesanan oleh pembeli dengan keputusan admin.",
+      "type": "object",
+      "properties": {
+        "id_order": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "alasan": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "foto_bukti": {
+          "type": "array"
+        },
+        "keputusan_admin": {
+          "type": "string",
+          "maxLength": 300
+        }
+      },
+      "required": ["id_order", "alasan", "foto_bukti", "keputusan_admin"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Pesan obrolan antara pembeli dan penjual terkait produk.",
+      "type": "object",
+      "properties": {
+        "id_pengirim": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id_penerima": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "id_produk": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        }
+      },
+      "required": ["id_pengirim", "id_penerima", "isi", "id_produk"]
+    },
+    "Rating": {
+      "title": "Rating",
+      "description": "Penilaian dan ulasan setelah transaksi selesai.",
+      "type": "object",
+      "properties": {
+        "id_order": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pemberi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "penerima": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "skor": {
+          "type": "number"
+        },
+        "komentar": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": ["id_order", "pemberi", "penerima", "skor", "komentar"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Catatan audit perubahan status di platform.",
+      "type": "object",
+      "properties": {
+        "siapa": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "aksi": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "status_lama": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "status_baru": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "waktu": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["siapa", "aksi", "status_lama", "status_baru", "waktu"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Profil akun pengguna (pembeli, penjual, admin)."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Katalog produk preloved/thrift."
+    },
+    "/product_measurements/{measurementId}": {
+      "schema": { "$ref": "#/entities/ProductMeasurement" },
+      "description": "Ukuran detail (cm) dan catatan kondisi tiap produk."
+    },
+    "/carts/{cartId}": {
+      "schema": { "$ref": "#/entities/Cart" },
+      "description": "Keranjang reservasi sementara milik pengguna."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Data transaksi pesanan."
+    },
+    "/escrow/{escrowId}": {
+      "schema": { "$ref": "#/entities/Escrow" },
+      "description": "Status penahanan dana simulasi (escrow) per pesanan."
+    },
+    "/shipments/{shipmentId}": {
+      "schema": { "$ref": "#/entities/Shipment" },
+      "description": "Status pengiriman dan nomor resi simulasi per pesanan."
+    },
+    "/disputes/{disputeId}": {
+      "schema": { "$ref": "#/entities/Dispute" },
+      "description": "Data sengketa transaksi."
+    },
+    "/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Pesan antar pembeli dan penjual."
+    },
+    "/ratings/{ratingId}": {
+      "schema": { "$ref": "#/entities/Rating" },
+      "description": "Ulasan dan skor transaksi."
+    },
+    "/activity_logs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Log aktivitas perubahan status."
+    }
+  }
+}

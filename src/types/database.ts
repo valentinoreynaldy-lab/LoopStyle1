@@ -1,0 +1,142 @@
+import { Timestamp } from 'firebase/firestore';
+
+// --- Status Baku Aplikasi ---
+export type StatusProduk =
+  | 'menunggu_kurasi'
+  | 'aktif'
+  | 'direservasi'
+  | 'terjual'
+  | 'ditolak';
+
+export type StatusPesanan =
+  | 'menunggu_bayar'
+  | 'dibayar'
+  | 'dikirim'
+  | 'diterima'
+  | 'selesai'
+  | 'dibatalkan'
+  | 'sengketa'
+  | 'refund';
+
+export type StatusDana = 'ditahan' | 'dicairkan' | 'dikembalikan';
+
+export type PeranPengguna = 'pembeli' | 'penjual' | 'admin';
+
+export type StatusPenjual = 'nonaktif' | 'menunggu_verifikasi' | 'aktif';
+
+// --- Nama Koleksi Firestore ---
+export const COLLECTIONS = {
+  USERS: 'users',
+  PRODUCTS: 'products',
+  PRODUCT_MEASUREMENTS: 'product_measurements',
+  CARTS: 'carts',
+  ORDERS: 'orders',
+  ESCROW: 'escrow',
+  SHIPMENTS: 'shipments',
+  DISPUTES: 'disputes',
+  MESSAGES: 'messages',
+  RATINGS: 'ratings',
+  ACTIVITY_LOGS: 'activity_logs',
+} as const;
+
+// --- 11 Entitas Database ---
+export interface UserDoc {
+  id: string;
+  nama: string;
+  email: string;
+  peran: PeranPengguna;
+  status_penjual: StatusPenjual;
+  rekening_simulasi: string;
+}
+
+export interface ProductDoc {
+  id: string;
+  id_penjual: string;
+  judul: string;
+  deskripsi: string;
+  harga: number;
+  kondisi: number; // Skala 1-10
+  kategori: string;
+  foto: string[];
+  status_produk: StatusProduk;
+  catatan_kurator?: string;
+  alasan_tolak?: string;
+  id_pereservasi?: string;
+  reservasi_hingga?: Timestamp | null;
+}
+
+export interface ProductMeasurementDoc {
+  id_produk: string;
+  dada_cm: number;
+  panjang_cm: number;
+  bahu_cm: number;
+  catatan: string;
+}
+
+export interface CartDoc {
+  id_pengguna: string;
+  id_produk: string;
+  waktu_reservasi: Timestamp;
+}
+
+export interface OrderDoc {
+  id: string;
+  id_pembeli: string;
+  id_penjual: string;
+  id_produk: string;
+  harga: number;
+  ongkir: number;
+  komisi: number;
+  status_pesanan: StatusPesanan;
+  waktu_dibuat: Timestamp;
+  nama_penerima?: string;
+  alamat_pengiriman?: string;
+  metode_pembayaran?: 'QRIS' | 'Virtual Account' | 'E-Wallet';
+}
+
+export interface EscrowDoc {
+  id_order: string;
+  jumlah: number;
+  status_dana: StatusDana;
+}
+
+export interface ShipmentDoc {
+  id_order: string;
+  kurir: string;
+  nomor_resi: string;
+  status_kirim: string;
+}
+
+export interface DisputeDoc {
+  id_order: string;
+  alasan: string;
+  foto_bukti: string[];
+  keputusan_admin: string;
+}
+
+export interface MessageDoc {
+  id_pengirim: string;
+  id_penerima: string;
+  isi: string;
+  id_produk: string;
+}
+
+export interface RatingDoc {
+  id_order: string;
+  pemberi: string;
+  penerima: string;
+  skor: number;
+  komentar: string;
+}
+
+export interface ActivityLogDoc {
+  siapa: string;
+  aksi: string;
+  status_lama: string;
+  status_baru: string;
+  waktu: Timestamp;
+}
+
+export interface ProductWithMeasurement extends ProductDoc {
+  measurement?: ProductMeasurementDoc;
+}

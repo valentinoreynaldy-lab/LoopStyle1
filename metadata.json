@@ -1,0 +1,6 @@
+{
+  "name": "loopstyle",
+  "description": "Marketplace fashion preloved dan thrifting terkurasi dengan simulasi sistem escrow.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

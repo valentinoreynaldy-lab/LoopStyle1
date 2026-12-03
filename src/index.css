@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+@theme {
+  --color-beige: #F5F0E6;
+  --color-beige-surface: #EDE5D7;
+  --color-burgundy: #8B1E24;
+  --color-burgundy-hover: #70161B;
+  --color-charcoal: #2C2623;
+  --color-charcoal-muted: #615751;
+  --color-border-warm: #E2D8C8;
+  --font-display: "Playfair Display", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+@layer base {
+  html {
+    background-color: #F5F0E6;
+    color: #2C2623;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,494 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (isVerifiedUser() && request.auth.token.email == 'janjimuking@gmail.com') ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.peran == 'admin'
+        )
+      );
+    }
+
+    function isSellerUser() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        (
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.peran == 'penjual' ||
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.status_penjual == 'aktif'
+        );
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUser(data) {
+      return data.keys().hasAll(['id', 'nama', 'email', 'peran', 'status_penjual', 'rekening_simulasi']) &&
+        data.keys().hasOnly(['id', 'nama', 'email', 'peran', 'status_penjual', 'rekening_simulasi']) &&
+        isValidId(data.id) &&
+        data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
+        data.peran in ['pembeli', 'penjual', 'admin'] &&
+        data.status_penjual in ['nonaktif', 'menunggu_verifikasi', 'aktif'] &&
+        data.rekening_simulasi is string && data.rekening_simulasi.size() <= 80;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'id', 'id_penjual', 'judul', 'deskripsi', 'harga', 'kondisi', 'kategori', 'foto', 'status_produk'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'id_penjual', 'judul', 'deskripsi', 'harga', 'kondisi', 'kategori', 'foto', 'status_produk',
+          'catatan_kurator', 'alasan_tolak', 'id_pereservasi', 'reservasi_hingga'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_penjual) &&
+        data.judul is string && data.judul.size() >= 3 && data.judul.size() <= 120 &&
+        data.deskripsi is string && data.deskripsi.size() >= 5 && data.deskripsi.size() <= 1000 &&
+        data.harga is number && data.harga >= 10000 && data.harga <= 50000000 &&
+        data.kondisi is number && data.kondisi >= 1 && data.kondisi <= 10 &&
+        data.kategori is string && data.kategori.size() >= 2 && data.kategori.size() <= 50 &&
+        data.foto is list && data.foto.size() >= 1 && data.foto.size() <= 5 &&
+        data.foto[0] is string && data.foto[0].size() <= 350000 &&
+        data.status_produk in ['menunggu_kurasi', 'aktif', 'direservasi', 'terjual', 'ditolak'] &&
+        (!('catatan_kurator' in data) || (data.catatan_kurator is string && data.catatan_kurator.size() <= 400)) &&
+        (!('alasan_tolak' in data) || (data.alasan_tolak is string && data.alasan_tolak.size() <= 400)) &&
+        (!('id_pereservasi' in data) || (data.id_pereservasi is string && data.id_pereservasi.size() <= 128)) &&
+        (!('reservasi_hingga' in data) || data.reservasi_hingga == null || data.reservasi_hingga is timestamp);
+    }
+
+    function isValidMeasurement(data) {
+      return data.keys().hasAll(['id_produk', 'dada_cm', 'panjang_cm', 'bahu_cm', 'catatan']) &&
+        data.keys().hasOnly(['id_produk', 'dada_cm', 'panjang_cm', 'bahu_cm', 'catatan']) &&
+        isValidId(data.id_produk) &&
+        data.dada_cm is number && data.dada_cm >= 0 && data.dada_cm <= 300 &&
+        data.panjang_cm is number && data.panjang_cm >= 0 && data.panjang_cm <= 300 &&
+        data.bahu_cm is number && data.bahu_cm >= 0 && data.bahu_cm <= 200 &&
+        data.catatan is string && data.catatan.size() <= 400;
+    }
+
+    function isValidCart(data) {
+      return data.keys().hasAll(['id_pengguna', 'id_produk', 'waktu_reservasi']) &&
+        data.keys().hasOnly(['id_pengguna', 'id_produk', 'waktu_reservasi']) &&
+        isValidId(data.id_pengguna) &&
+        isValidId(data.id_produk) &&
+        data.waktu_reservasi is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'id', 'id_pembeli', 'id_penjual', 'id_produk', 'harga', 'ongkir', 'komisi', 'status_pesanan', 'waktu_dibuat'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'id_pembeli', 'id_penjual', 'id_produk', 'harga', 'ongkir', 'komisi', 'status_pesanan', 'waktu_dibuat',
+          'nama_penerima', 'alamat_pengiriman', 'metode_pembayaran'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.id_pembeli) &&
+        isValidId(data.id_penjual) &&
+        isValidId(data.id_produk) &&
+        data.harga is number && data.harga > 0 &&
+        data.ongkir is number && data.ongkir >= 0 &&
+        data.komisi is number && data.komisi >= 0 &&
+        data.status_pesanan in [
+          'menunggu_bayar', 'dibayar', 'dikirim', 'diterima', 'selesai', 'dibatalkan', 'sengketa', 'refund'
+        ] &&
+        data.waktu_dibuat is timestamp &&
+        (!('nama_penerima' in data) || (data.nama_penerima is string && data.nama_penerima.size() >= 2 && data.nama_penerima.size() <= 100)) &&
+        (!('alamat_pengiriman' in data) || (data.alamat_pengiriman is string && data.alamat_pengiriman.size() >= 5 && data.alamat_pengiriman.size() <= 400)) &&
+        (!('metode_pembayaran' in data) || data.metode_pembayaran in ['QRIS', 'Virtual Account', 'E-Wallet']);
+    }
+
+    function isValidEscrow(data) {
+      return data.keys().hasAll(['id_order', 'jumlah', 'status_dana']) &&
+        data.keys().hasOnly(['id_order', 'jumlah', 'status_dana']) &&
+        isValidId(data.id_order) &&
+        data.jumlah is number && data.jumlah >= 0 &&
+        data.status_dana in ['ditahan', 'dicairkan', 'dikembalikan'];
+    }
+
+    function isValidShipment(data) {
+      return data.keys().hasAll(['id_order', 'kurir', 'nomor_resi', 'status_kirim']) &&
+        data.keys().hasOnly(['id_order', 'kurir', 'nomor_resi', 'status_kirim']) &&
+        isValidId(data.id_order) &&
+        data.kurir is string && data.kurir.size() >= 1 && data.kurir.size() <= 60 &&
+        data.nomor_resi is string && data.nomor_resi.size() <= 80 &&
+        data.status_kirim is string && data.status_kirim.size() >= 1 && data.status_kirim.size() <= 60;
+    }
+
+    function isValidDispute(data) {
+      return data.keys().hasAll(['id_order', 'alasan', 'foto_bukti', 'keputusan_admin']) &&
+        data.keys().hasOnly(['id_order', 'alasan', 'foto_bukti', 'keputusan_admin']) &&
+        isValidId(data.id_order) &&
+        data.alasan is string && data.alasan.size() >= 5 && data.alasan.size() <= 500 &&
+        data.foto_bukti is list && data.foto_bukti.size() <= 5 &&
+        data.keputusan_admin is string && data.keputusan_admin.size() <= 300;
+    }
+
+    function isValidMessage(data) {
+      return data.keys().hasAll(['id_pengirim', 'id_penerima', 'isi', 'id_produk']) &&
+        data.keys().hasOnly(['id_pengirim', 'id_penerima', 'isi', 'id_produk']) &&
+        isValidId(data.id_pengirim) &&
+        isValidId(data.id_penerima) &&
+        data.isi is string && data.isi.size() >= 1 && data.isi.size() <= 1000 &&
+        isValidId(data.id_produk);
+    }
+
+    function isValidRating(data) {
+      return data.keys().hasAll(['id_order', 'pemberi', 'penerima', 'skor', 'komentar']) &&
+        data.keys().hasOnly(['id_order', 'pemberi', 'penerima', 'skor', 'komentar']) &&
+        isValidId(data.id_order) &&
+        isValidId(data.pemberi) &&
+        isValidId(data.penerima) &&
+        data.skor is number && data.skor >= 1 && data.skor <= 5 &&
+        data.komentar is string && data.komentar.size() <= 500;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['siapa', 'aksi', 'status_lama', 'status_baru', 'waktu']) &&
+        data.keys().hasOnly(['siapa', 'aksi', 'status_lama', 'status_baru', 'waktu']) &&
+        data.siapa is string && data.siapa.size() >= 1 && data.siapa.size() <= 128 &&
+        data.aksi is string && data.aksi.size() >= 1 && data.aksi.size() <= 120 &&
+        data.status_lama is string && data.status_lama.size() <= 60 &&
+        data.status_baru is string && data.status_baru.size() <= 60 &&
+        data.waktu is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. users (PII strictly isolated; admin hanya bisa ditetapkan langsung di database)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) && isSignedIn() && isValidUser(incoming()) && (
+        isAdmin() ||
+        (
+          isOwner(userId) &&
+          incoming().id == userId &&
+          incoming().email == request.auth.token.email &&
+          incoming().peran == 'pembeli' &&
+          incoming().status_penjual == 'nonaktif'
+        )
+      );
+      allow update: if isValidId(userId) && isSignedIn() && isValidUser(incoming()) && (
+        isAdmin() ||
+        (
+          isOwner(userId) &&
+          incoming().id == existing().id &&
+          incoming().email == existing().email &&
+          (
+            (
+              incoming().peran == existing().peran &&
+              incoming().status_penjual == existing().status_penjual &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'rekening_simulasi'])
+            ) ||
+            (
+              existing().peran == 'pembeli' &&
+              incoming().peran == 'penjual' &&
+              incoming().status_penjual == 'aktif' &&
+              incoming().rekening_simulasi.size() >= 5 &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['peran', 'status_penjual', 'rekening_simulasi'])
+            ) ||
+            (
+              existing().peran == 'admin' &&
+              incoming().peran == 'admin' &&
+              incoming().status_penjual == 'aktif' &&
+              incoming().rekening_simulasi.size() >= 5 &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status_penjual', 'rekening_simulasi'])
+            )
+          )
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 2. products (aktif publik; direservasi terbaca saat pengecekan; penjual kelola miliknya; admin semua)
+    match /products/{productId} {
+      allow get: if isValidId(productId) && (
+        existing().status_produk in ['aktif', 'direservasi'] ||
+        (isSignedIn() && existing().id_penjual == request.auth.uid) ||
+        isAdmin()
+      );
+      allow list: if resource.data.status_produk == 'aktif' ||
+        (isSignedIn() && resource.data.id_pereservasi == request.auth.uid) ||
+        (isSignedIn() && resource.data.id_penjual == request.auth.uid) ||
+        isAdmin();
+      allow create: if isValidId(productId) && isSignedIn() && isValidProduct(incoming()) && (
+        isAdmin() ||
+        (
+          isSellerUser() &&
+          incoming().id == productId &&
+          incoming().id_penjual == request.auth.uid &&
+          incoming().status_produk == 'menunggu_kurasi' &&
+          !('catatan_kurator' in incoming()) &&
+          !('alasan_tolak' in incoming())
+        )
+      );
+      allow update: if isValidId(productId) && isSignedIn() && isValidProduct(incoming()) && (
+        isAdmin() ||
+        // Penjual mengedit detail produk miliknya yang belum terjual
+        (
+          isSellerUser() &&
+          existing().id_penjual == request.auth.uid &&
+          incoming().id == existing().id &&
+          incoming().id_penjual == existing().id_penjual &&
+          existing().status_produk != 'terjual' &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['judul', 'deskripsi', 'harga', 'kondisi', 'kategori', 'foto'])
+        ) ||
+        // Pembeli mereservasi produk aktif (atau reservasi lama yang sudah kedaluwarsa), dilarang membeli produk sendiri
+        (
+          existing().id_penjual != request.auth.uid &&
+          (
+            existing().status_produk == 'aktif' ||
+            (
+              existing().status_produk == 'direservasi' &&
+              existing().reservasi_hingga is timestamp &&
+              existing().reservasi_hingga < request.time
+            )
+          ) &&
+          incoming().status_produk == 'direservasi' &&
+          incoming().id_pereservasi == request.auth.uid &&
+          incoming().reservasi_hingga is timestamp &&
+          incoming().reservasi_hingga > request.time &&
+          incoming().id == existing().id &&
+          incoming().id_penjual == existing().id_penjual &&
+          incoming().harga == existing().harga &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status_produk', 'id_pereservasi', 'reservasi_hingga'])
+        ) ||
+        // Pembeli yang sama memperpanjang reservasi saat menekan checkout
+        (
+          existing().id_penjual != request.auth.uid &&
+          existing().status_produk == 'direservasi' &&
+          existing().id_pereservasi == request.auth.uid &&
+          incoming().status_produk == 'direservasi' &&
+          incoming().id_pereservasi == request.auth.uid &&
+          incoming().reservasi_hingga is timestamp &&
+          incoming().reservasi_hingga > request.time &&
+          incoming().id == existing().id &&
+          incoming().id_penjual == existing().id_penjual &&
+          incoming().harga == existing().harga &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status_produk', 'id_pereservasi', 'reservasi_hingga'])
+        ) ||
+        // Melepas reservasi kembali menjadi aktif saat dihapus dari keranjang atau kedaluwarsa
+        (
+          existing().status_produk == 'direservasi' &&
+          (
+            existing().id_pereservasi == request.auth.uid ||
+            (existing().reservasi_hingga is timestamp && existing().reservasi_hingga < request.time)
+          ) &&
+          incoming().status_produk == 'aktif' &&
+          incoming().id_pereservasi == '' &&
+          incoming().reservasi_hingga == null &&
+          incoming().id == existing().id &&
+          incoming().id_penjual == existing().id_penjual &&
+          incoming().harga == existing().harga &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status_produk', 'id_pereservasi', 'reservasi_hingga'])
+        )
+      );
+      allow delete: if isValidId(productId) && (
+        isAdmin() ||
+        (isSellerUser() && existing().id_penjual == request.auth.uid && existing().status_produk != 'terjual')
+      );
+    }
+
+    // 3. product_measurements (public non-PII size specs; seller/admin writes)
+    match /product_measurements/{measurementId} {
+      allow get: if isValidId(measurementId);
+      allow list: if true;
+      allow create: if isValidId(measurementId) && isSignedIn() && isValidMeasurement(incoming()) && (
+        isAdmin() ||
+        (
+          exists(/databases/$(database)/documents/products/$(incoming().id_produk)) &&
+          get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.id_penjual == request.auth.uid
+        )
+      );
+      allow update: if isValidId(measurementId) && isSignedIn() && isValidMeasurement(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().id_produk == existing().id_produk &&
+          get(/databases/$(database)/documents/products/$(existing().id_produk)).data.id_penjual == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['dada_cm', 'panjang_cm', 'bahu_cm', 'catatan'])
+        )
+      );
+      allow delete: if isValidId(measurementId) && isAdmin();
+    }
+
+    // 4. carts
+    match /carts/{cartId} {
+      allow get: if isValidId(cartId) && isSignedIn() && (existing().id_pengguna == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.id_pengguna == request.auth.uid || isAdmin());
+      allow create: if isValidId(cartId) && isSignedIn() && isValidCart(incoming()) &&
+        incoming().id_pengguna == request.auth.uid &&
+        incoming().waktu_reservasi == request.time &&
+        exists(/databases/$(database)/documents/products/$(incoming().id_produk));
+      allow update: if isValidId(cartId) && isAdmin() && isValidCart(incoming());
+      allow delete: if isValidId(cartId) && isSignedIn() && (existing().id_pengguna == request.auth.uid || isAdmin());
+    }
+
+    // 5. orders (pembeli hanya lihat pesanannya; penjual hanya kelola pesanannya; admin lihat semua)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (
+        existing().id_pembeli == request.auth.uid ||
+        existing().id_penjual == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.id_pembeli == request.auth.uid ||
+        resource.data.id_penjual == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(orderId) && isSignedIn() && isValidOrder(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().id == orderId &&
+          incoming().id_pembeli == request.auth.uid &&
+          incoming().id_penjual != request.auth.uid &&
+          incoming().status_pesanan == 'menunggu_bayar' &&
+          incoming().waktu_dibuat == request.time &&
+          exists(/databases/$(database)/documents/products/$(incoming().id_produk)) &&
+          get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.id_penjual == incoming().id_penjual &&
+          get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.harga == incoming().harga &&
+          (
+            get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.status_produk == 'aktif' ||
+            (
+              get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.status_produk == 'direservasi' &&
+              get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.id_pereservasi == request.auth.uid
+            )
+          )
+        )
+      );
+      allow update: if isValidId(orderId) && isSignedIn() && isValidOrder(incoming()) && (
+        isAdmin() ||
+        (
+          existing().status_pesanan != 'selesai' &&
+          existing().status_pesanan != 'refund' &&
+          existing().status_pesanan != 'dibatalkan' &&
+          incoming().id == existing().id &&
+          incoming().id_pembeli == existing().id_pembeli &&
+          incoming().id_penjual == existing().id_penjual &&
+          incoming().id_produk == existing().id_produk &&
+          incoming().waktu_dibuat == existing().waktu_dibuat &&
+          (existing().id_pembeli == request.auth.uid || existing().id_penjual == request.auth.uid) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status_pesanan'])
+        )
+      );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // 6. escrow
+    match /escrow/{escrowId} {
+      allow get: if isValidId(escrowId) && isSignedIn() && (
+        isAdmin() ||
+        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid ||
+        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid
+      );
+      allow list: if isAdmin();
+      allow create, update: if isValidId(escrowId) && isAdmin() && isValidEscrow(incoming());
+      allow delete: if isValidId(escrowId) && isAdmin();
+    }
+
+    // 7. shipments
+    match /shipments/{shipmentId} {
+      allow get: if isValidId(shipmentId) && isSignedIn() && (
+        isAdmin() ||
+        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid ||
+        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid
+      );
+      allow list: if isAdmin();
+      allow create, update: if isValidId(shipmentId) && isSignedIn() && isValidShipment(incoming()) && (
+        isAdmin() ||
+        get(/databases/$(database)/documents/orders/$(incoming().id_order)).data.id_penjual == request.auth.uid
+      );
+      allow delete: if isValidId(shipmentId) && isAdmin();
+    }
+
+    // 8. disputes
+    match /disputes/{disputeId} {
+      allow get: if isValidId(disputeId) && isSignedIn() && (
+        isAdmin() ||
+        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid ||
+        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid
+      );
+      allow list: if isAdmin();
+      allow create: if isValidId(disputeId) && isSignedIn() && isValidDispute(incoming()) && (
+        isAdmin() ||
+        (
+          get(/databases/$(database)/documents/orders/$(incoming().id_order)).data.id_pembeli == request.auth.uid &&
+          incoming().keputusan_admin == ''
+        )
+      );
+      allow update, delete: if isValidId(disputeId) && isAdmin();
+    }
+
+    // 9. messages
+    match /messages/{messageId} {
+      allow get: if isValidId(messageId) && isSignedIn() && (
+        existing().id_pengirim == request.auth.uid ||
+        existing().id_penerima == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.id_pengirim == request.auth.uid ||
+        resource.data.id_penerima == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isValidId(messageId) && isSignedIn() && isValidMessage(incoming()) &&
+        incoming().id_pengirim == request.auth.uid;
+      allow update, delete: if isValidId(messageId) && isAdmin();
+    }
+
+    // 10. ratings
+    match /ratings/{ratingId} {
+      allow get: if isValidId(ratingId);
+      allow list: if true;
+      allow create: if isValidId(ratingId) && isSignedIn() && isValidRating(incoming()) &&
+        incoming().pemberi == request.auth.uid &&
+        exists(/databases/$(database)/documents/orders/$(incoming().id_order));
+      allow update, delete: if isValidId(ratingId) && isAdmin();
+    }
+
+    // 11. activity_logs
+    match /activity_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) && isSignedIn() && isValidActivityLog(incoming()) &&
+        incoming().waktu == request.time;
+      allow update, delete: if isValidId(logId) && isAdmin();
+    }
+
+    // Connection test document (read-only)
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+  }
+}
