@@ -90,7 +90,7 @@ service cloud.firestore {
         (!('alasan_tolak' in data) || (data.alasan_tolak is string && data.alasan_tolak.size() <= 400)) &&
         (!('id_pereservasi' in data) || (data.id_pereservasi is string && data.id_pereservasi.size() <= 128)) &&
         (!('reservasi_hingga' in data) || data.reservasi_hingga == null || data.reservasi_hingga is timestamp) &&
-        (!('id_order' in data) || isValidId(data.id_order));
+        (!('id_order' in data) || data.id_order == '' || isValidId(data.id_order));
     }
 
     function isValidMeasurement(data) {
@@ -145,16 +145,25 @@ service cloud.firestore {
 
     function isValidShipment(data) {
       return data.keys().hasAll(['id_order', 'kurir', 'nomor_resi', 'status_kirim']) &&
-        data.keys().hasOnly(['id_order', 'kurir', 'nomor_resi', 'status_kirim']) &&
+        data.keys().hasOnly(['id_order', 'kurir', 'nomor_resi', 'status_kirim', 'foto_sebelum_kirim', 'dikirim_pada']) &&
         isValidId(data.id_order) &&
         data.kurir is string && data.kurir.size() >= 1 && data.kurir.size() <= 60 &&
         data.nomor_resi is string && data.nomor_resi.size() <= 80 &&
-        data.status_kirim is string && data.status_kirim.size() >= 1 && data.status_kirim.size() <= 60;
+        data.status_kirim is string && data.status_kirim.size() >= 1 && data.status_kirim.size() <= 60 &&
+        (!('foto_sebelum_kirim' in data) || (
+          data.foto_sebelum_kirim is list && data.foto_sebelum_kirim.size() <= 2 &&
+          (!(data.foto_sebelum_kirim.size() > 0) || (data.foto_sebelum_kirim[0] is string && data.foto_sebelum_kirim[0].size() >= 1 && data.foto_sebelum_kirim[0].size() <= 350000)) &&
+          (!(data.foto_sebelum_kirim.size() > 1) || (data.foto_sebelum_kirim[1] is string && data.foto_sebelum_kirim[1].size() >= 1 && data.foto_sebelum_kirim[1].size() <= 350000))
+        )) &&
+        (!('dikirim_pada' in data) || data.dikirim_pada is timestamp);
     }
 
     function isValidDispute(data) {
       return data.keys().hasAll(['id_order', 'alasan', 'foto_bukti', 'keputusan_admin']) &&
-        data.keys().hasOnly(['id_order', 'alasan', 'foto_bukti', 'keputusan_admin']) &&
+        data.keys().hasOnly([
+          'id_order', 'alasan', 'foto_bukti', 'keputusan_admin',
+          'status_sengketa', 'tanggapan_penjual', 'foto_pembelaan', 'kurir_retur', 'resi_retur'
+        ]) &&
         isValidId(data.id_order) &&
         data.alasan is string && data.alasan.size() >= 5 && data.alasan.size() <= 500 &&
         data.foto_bukti is list && data.foto_bukti.size() <= 5 &&
@@ -163,16 +172,29 @@ service cloud.firestore {
         (!(data.foto_bukti.size() > 2) || (data.foto_bukti[2] is string && data.foto_bukti[2].size() >= 1 && data.foto_bukti[2].size() <= 350000)) &&
         (!(data.foto_bukti.size() > 3) || (data.foto_bukti[3] is string && data.foto_bukti[3].size() >= 1 && data.foto_bukti[3].size() <= 350000)) &&
         (!(data.foto_bukti.size() > 4) || (data.foto_bukti[4] is string && data.foto_bukti[4].size() >= 1 && data.foto_bukti[4].size() <= 350000)) &&
-        data.keputusan_admin is string && data.keputusan_admin.size() <= 300;
+        data.keputusan_admin is string && data.keputusan_admin.size() <= 300 &&
+        (!('status_sengketa' in data) || data.status_sengketa in [
+          'menunggu_admin', 'menunggu_retur', 'retur_dikirim', 'selesai_penjual', 'selesai_refund'
+        ]) &&
+        (!('tanggapan_penjual' in data) || (data.tanggapan_penjual is string && data.tanggapan_penjual.size() <= 500)) &&
+        (!('foto_pembelaan' in data) || (
+          data.foto_pembelaan is list && data.foto_pembelaan.size() <= 3 &&
+          (!(data.foto_pembelaan.size() > 0) || (data.foto_pembelaan[0] is string && data.foto_pembelaan[0].size() >= 1 && data.foto_pembelaan[0].size() <= 350000)) &&
+          (!(data.foto_pembelaan.size() > 1) || (data.foto_pembelaan[1] is string && data.foto_pembelaan[1].size() >= 1 && data.foto_pembelaan[1].size() <= 350000)) &&
+          (!(data.foto_pembelaan.size() > 2) || (data.foto_pembelaan[2] is string && data.foto_pembelaan[2].size() >= 1 && data.foto_pembelaan[2].size() <= 350000))
+        )) &&
+        (!('kurir_retur' in data) || (data.kurir_retur is string && data.kurir_retur.size() <= 60)) &&
+        (!('resi_retur' in data) || (data.resi_retur is string && data.resi_retur.size() <= 80));
     }
 
     function isValidMessage(data) {
       return data.keys().hasAll(['id_pengirim', 'id_penerima', 'isi', 'id_produk']) &&
-        data.keys().hasOnly(['id_pengirim', 'id_penerima', 'isi', 'id_produk']) &&
+        data.keys().hasOnly(['id_pengirim', 'id_penerima', 'isi', 'id_produk', 'waktu']) &&
         isValidId(data.id_pengirim) &&
         isValidId(data.id_penerima) &&
         data.isi is string && data.isi.size() >= 1 && data.isi.size() <= 1000 &&
-        isValidId(data.id_produk);
+        isValidId(data.id_produk) &&
+        (!('waktu' in data) || data.waktu is timestamp);
     }
 
     function isValidRating(data) {
@@ -382,6 +404,24 @@ service cloud.firestore {
           incoming().id_penjual == existing().id_penjual &&
           incoming().harga == existing().harga &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status_produk', 'id_pereservasi', 'reservasi_hingga', 'id_order'])
+        ) ||
+        // Penjual mengaktifkan kembali produk setelah retur sengketa diterima & di-refund secara atomik
+        (
+          existing().id_penjual == request.auth.uid &&
+          existing().status_produk == 'terjual' &&
+          'id_order' in existing() &&
+          isValidId(existing().id_order) &&
+          exists(/databases/$(database)/documents/orders/$(existing().id_order)) &&
+          get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'sengketa' &&
+          getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'refund' &&
+          incoming().status_produk == 'aktif' &&
+          incoming().id_pereservasi == '' &&
+          incoming().reservasi_hingga == null &&
+          incoming().id_order == '' &&
+          incoming().id == existing().id &&
+          incoming().id_penjual == existing().id_penjual &&
+          incoming().harga == existing().harga &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status_produk', 'id_pereservasi', 'reservasi_hingga', 'id_order'])
         )
       );
       allow delete: if isValidId(productId) && (
@@ -526,7 +566,7 @@ service cloud.firestore {
             )
           )
         ) ||
-        // 2. Pembeli: bayar simulasi, konfirmasi terima, atau ajukan sengketa
+        // 2. Pembeli: bayar simulasi, batalkan menunggu_bayar, konfirmasi barang sesuai, atau ajukan sengketa
         (
           existing().id_pembeli == request.auth.uid &&
           (
@@ -537,6 +577,10 @@ service cloud.firestore {
               getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'ditahan' &&
               getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.jumlah == existing().harga + existing().ongkir &&
               getAfter(/databases/$(database)/documents/products/$(existing().id_produk)).data.status_produk == 'terjual'
+            ) ||
+            (
+              existing().status_pesanan == 'menunggu_bayar' &&
+              incoming().status_pesanan == 'dibatalkan'
             ) ||
             (
               existing().status_pesanan in ['dikirim', 'diterima'] &&
@@ -553,14 +597,38 @@ service cloud.firestore {
             )
           )
         ) ||
-        // 3. Penjual: input resi dan ubah status menjadi dikirim
+        // 3. Penjual: input resi+foto kirim, klaim auto-selesai >48 jam, atau konfirmasi retur diterima
         (
           existing().id_penjual == request.auth.uid &&
-          existing().status_pesanan == 'dibayar' &&
-          incoming().status_pesanan == 'dikirim' &&
-          existsAfter(/databases/$(database)/documents/shipments/$(orderId)) &&
-          getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.id_order == orderId &&
-          getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.nomor_resi.size() >= 3
+          (
+            (
+              existing().status_pesanan == 'dibayar' &&
+              incoming().status_pesanan == 'dikirim' &&
+              existsAfter(/databases/$(database)/documents/shipments/$(orderId)) &&
+              getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.id_order == orderId &&
+              getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.nomor_resi.size() >= 3
+            ) ||
+            (
+              existing().status_pesanan in ['dikirim', 'diterima'] &&
+              incoming().status_pesanan == 'selesai' &&
+              exists(/databases/$(database)/documents/shipments/$(orderId)) &&
+              get(/databases/$(database)/documents/shipments/$(orderId)).data.dikirim_pada is timestamp &&
+              request.time >= get(/databases/$(database)/documents/shipments/$(orderId)).data.dikirim_pada + duration.value(48, 'h') &&
+              exists(/databases/$(database)/documents/escrow/$(orderId)) &&
+              get(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'ditahan' &&
+              getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'dicairkan'
+            ) ||
+            (
+              existing().status_pesanan == 'sengketa' &&
+              incoming().status_pesanan == 'refund' &&
+              exists(/databases/$(database)/documents/disputes/$(orderId)) &&
+              get(/databases/$(database)/documents/disputes/$(orderId)).data.status_sengketa == 'retur_dikirim' &&
+              getAfter(/databases/$(database)/documents/disputes/$(orderId)).data.status_sengketa == 'selesai_refund' &&
+              exists(/databases/$(database)/documents/escrow/$(orderId)) &&
+              get(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'ditahan' &&
+              getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'dikembalikan'
+            )
+          )
         )
       );
       allow delete: if isValidId(orderId) && isAdmin();
@@ -625,6 +693,26 @@ service cloud.firestore {
           get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan in ['dikirim', 'diterima'] &&
           incoming().status_dana == 'dicairkan' &&
           getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
+        ) ||
+        (
+          get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid &&
+          (
+            (
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan in ['dikirim', 'diterima'] &&
+              incoming().status_dana == 'dicairkan' &&
+              exists(/databases/$(database)/documents/shipments/$(existing().id_order)) &&
+              get(/databases/$(database)/documents/shipments/$(existing().id_order)).data.dikirim_pada is timestamp &&
+              request.time >= get(/databases/$(database)/documents/shipments/$(existing().id_order)).data.dikirim_pada + duration.value(48, 'h') &&
+              getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
+            ) ||
+            (
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'sengketa' &&
+              incoming().status_dana == 'dikembalikan' &&
+              exists(/databases/$(database)/documents/disputes/$(existing().id_order)) &&
+              get(/databases/$(database)/documents/disputes/$(existing().id_order)).data.status_sengketa == 'retur_dikirim' &&
+              getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'refund'
+            )
+          )
         )
       );
       allow delete: if isValidId(escrowId) && isAdmin();
@@ -661,6 +749,10 @@ service cloud.firestore {
           get(/databases/$(database)/documents/orders/$(shipmentId)).data.status_pesanan == 'dibayar' &&
           incoming().nomor_resi.size() >= 3 &&
           incoming().status_kirim == 'dikirim' &&
+          'foto_sebelum_kirim' in incoming() &&
+          incoming().foto_sebelum_kirim.size() >= 1 &&
+          'dikirim_pada' in incoming() &&
+          incoming().dikirim_pada == request.time &&
           getAfter(/databases/$(database)/documents/orders/$(shipmentId)).data.status_pesanan == 'dikirim'
         )
       );
@@ -674,6 +766,17 @@ service cloud.firestore {
               get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid &&
               get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'dikirim' &&
               incoming().nomor_resi.size() >= 3
+            ) ||
+            (
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid &&
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan in ['dikirim', 'diterima'] &&
+              existing().dikirim_pada is timestamp &&
+              request.time >= existing().dikirim_pada + duration.value(48, 'h') &&
+              incoming().kurir == existing().kurir &&
+              incoming().nomor_resi == existing().nomor_resi &&
+              incoming().status_kirim == 'diterima' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status_kirim']) &&
+              getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
             ) ||
             (
               get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid &&
@@ -719,16 +822,56 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/orders/$(disputeId)) &&
           get(/databases/$(database)/documents/orders/$(disputeId)).data.id_pembeli == request.auth.uid &&
           get(/databases/$(database)/documents/orders/$(disputeId)).data.status_pesanan in ['dikirim', 'diterima'] &&
+          incoming().foto_bukti.size() >= 1 &&
           incoming().keputusan_admin == '' &&
+          (!('status_sengketa' in incoming()) || incoming().status_sengketa == 'menunggu_admin') &&
           getAfter(/databases/$(database)/documents/orders/$(disputeId)).data.status_pesanan == 'sengketa'
         )
       );
-      allow update: if isValidId(disputeId) && isAdmin() && isValidDispute(incoming()) &&
+      allow update: if isValidId(disputeId) && isSignedIn() && isValidDispute(incoming()) &&
         incoming().id_order == existing().id_order &&
         incoming().alasan == existing().alasan &&
         incoming().foto_bukti == existing().foto_bukti &&
-        incoming().keputusan_admin.size() >= 3 &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['keputusan_admin']);
+        exists(/databases/$(database)/documents/orders/$(existing().id_order)) && (
+        (
+          isAdmin() &&
+          get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'sengketa' &&
+          incoming().keputusan_admin.size() >= 3 &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['keputusan_admin', 'status_sengketa']) &&
+          (
+            !('status_sengketa' in incoming()) ||
+            incoming().status_sengketa in ['menunggu_retur', 'selesai_penjual', 'selesai_refund']
+          )
+        ) ||
+        (
+          get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid &&
+          get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'sengketa' &&
+          (
+            (
+              (!('status_sengketa' in existing()) || existing().status_sengketa == 'menunggu_admin') &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['tanggapan_penjual', 'foto_pembelaan']) &&
+              'tanggapan_penjual' in incoming() &&
+              incoming().tanggapan_penjual.size() >= 3
+            ) ||
+            (
+              existing().status_sengketa == 'retur_dikirim' &&
+              incoming().status_sengketa == 'selesai_refund' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status_sengketa']) &&
+              getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'refund' &&
+              getAfter(/databases/$(database)/documents/escrow/$(existing().id_order)).data.status_dana == 'dikembalikan'
+            )
+          )
+        ) ||
+        (
+          get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid &&
+          get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'sengketa' &&
+          existing().status_sengketa == 'menunggu_retur' &&
+          incoming().status_sengketa == 'retur_dikirim' &&
+          'kurir_retur' in incoming() && incoming().kurir_retur.size() >= 2 &&
+          'resi_retur' in incoming() && incoming().resi_retur.size() >= 3 &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['kurir_retur', 'resi_retur', 'status_sengketa'])
+        )
+      );
       allow delete: if isValidId(disputeId) && isAdmin();
     }
 
@@ -745,7 +888,9 @@ service cloud.firestore {
         isAdmin()
       );
       allow create: if isValidId(messageId) && isSignedIn() && isValidMessage(incoming()) &&
-        incoming().id_pengirim == request.auth.uid;
+        incoming().id_pengirim == request.auth.uid &&
+        incoming().id_penerima != request.auth.uid &&
+        (!('waktu' in incoming()) || incoming().waktu == request.time);
       allow update, delete: if isValidId(messageId) && isAdmin();
     }
 

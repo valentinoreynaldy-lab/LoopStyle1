@@ -27,6 +27,7 @@ import { ProductWithMeasurement, UserDoc } from './types/database';
 type PendingAuthIntent =
   | { type: 'buy_now'; product: ProductWithMeasurement }
   | { type: 'add_to_cart'; product: ProductWithMeasurement }
+  | { type: 'chat'; product: ProductWithMeasurement }
   | { type: 'checkout' }
   | null;
 
@@ -105,10 +106,14 @@ function AppShell() {
 
   const handleRequireAuthFromProduct = (
     product: ProductWithMeasurement,
-    intentType: 'buy_now' | 'add_to_cart'
+    intentType: 'buy_now' | 'add_to_cart' | 'chat'
   ) => {
     setPendingIntent({ type: intentType, product });
-    setAuthNotice('Masuk dulu untuk melanjutkan pembelian.');
+    setAuthNotice(
+      intentType === 'chat'
+        ? 'Masuk dulu untuk mengirim pesan kepada penjual.'
+        : 'Masuk dulu untuk melanjutkan pembelian.'
+    );
     setSelectedProduct(null);
     setDetailFeedback(null);
     setDetailError(null);
@@ -186,6 +191,13 @@ function AppShell() {
             : 'Gagal menambahkan produk ke keranjang.'
         );
       }
+      return;
+    }
+
+    if (intent.type === 'chat') {
+      setSelectedProduct(intent.product);
+      setDetailFeedback(null);
+      setDetailError(null);
       return;
     }
 

@@ -101,11 +101,20 @@ export interface EscrowDoc {
   status_dana: StatusDana;
 }
 
+export type StatusSengketa =
+  | 'menunggu_admin'
+  | 'menunggu_retur'
+  | 'retur_dikirim'
+  | 'selesai_penjual'
+  | 'selesai_refund';
+
 export interface ShipmentDoc {
   id_order: string;
   kurir: string;
   nomor_resi: string;
   status_kirim: string;
+  foto_sebelum_kirim?: string[];
+  dikirim_pada?: Timestamp;
 }
 
 export interface DisputeDoc {
@@ -113,6 +122,11 @@ export interface DisputeDoc {
   alasan: string;
   foto_bukti: string[];
   keputusan_admin: string;
+  status_sengketa?: StatusSengketa;
+  tanggapan_penjual?: string;
+  foto_pembelaan?: string[];
+  kurir_retur?: string;
+  resi_retur?: string;
 }
 
 export interface MessageDoc {
@@ -120,6 +134,7 @@ export interface MessageDoc {
   id_penerima: string;
   isi: string;
   id_produk: string;
+  waktu?: Timestamp;
 }
 
 export interface RatingDoc {

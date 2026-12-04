@@ -1,7 +1,14 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, ShoppingBag, Trash2 } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ShoppingBag,
+  Star,
+  Trash2,
+} from 'lucide-react';
 import { doc, getDoc } from 'firebase/firestore';
 import { AdminDeleteProductModal } from '../components/AdminDeleteProductModal';
+import { ProductChatPanel } from '../components/ProductChatPanel';
 import { ProductVisual } from '../components/ProductVisual';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -10,6 +17,10 @@ import {
   reserveProductInCart,
 } from '../services/cartCheckoutService';
 import { formatRupiah } from '../services/catalogService';
+import {
+  fetchSellerRatingSummary,
+  SellerRatingSummary,
+} from '../services/chatRatingService';
 import { db } from '../services/firebase';
 import {
   deleteProductByAdmin,
@@ -27,7 +38,7 @@ interface ProductDetailPageProps {
   initialFeedback?: string | null;
   initialError?: string | null;
   onBack: () => void;
-  onRequireAuth: (intent: 'buy_now' | 'add_to_cart') => void;
+  onRequireAuth: (intent: 'buy_now' | 'add_to_cart' | 'chat') => void;
   onOpenCart: () => void;
   onProceedDirectCheckout: (item: CartItemWithProduct) => void;
   onCartChanged: () => void;
@@ -72,6 +83,19 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const [showAdminDeleteModal, setShowAdminDeleteModal] = useState(false);
   const [adminDeleting, setAdminDeleting] = useState(false);
   const [adminDeleteError, setAdminDeleteError] = useState<string | null>(null);
+  const [sellerRating, setSellerRating] = useState<SellerRatingSummary | null>(
+    null
+  );
+
+  useEffect(() => {
+    let active = true;
+    fetchSellerRatingSummary(product.id_penjual).then((summary) => {
+      if (active) setSellerRating(summary);
+    });
+    return () => {
+      active = false;
+    };
+  }, [product.id_penjual]);
 
   useEffect(() => {
     setCartFeedback(initialFeedback);
@@ -313,9 +337,22 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             </p>
 
             {isVerifiedCurated && (
-              <div className="pt-1 flex items-center gap-2 text-xs font-medium text-[#2C2623]">
-                <CheckCircle2 className="w-4 h-4 text-[#8B1E24] shrink-0" />
-                <span>Verified by Curator</span>
+              <div className="pt-1 flex flex-wrap items-center gap-3 text-xs font-medium text-[#2C2623]">
+                <span className="inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-[#8B1E24] shrink-0" />
+                  <span>Verified by Curator</span>
+                </span>
+                <span aria-hidden="true" className="text-[#615751]">
+                  ·
+                </span>
+                <span className="inline-flex items-center gap-1 text-[#615751]">
+                  <Star className="w-3.5 h-3.5 text-[#8B1E24] shrink-0" />
+                  <span>
+                    {sellerRating && sellerRating.count > 0
+                      ? `Rating Penjual: ${sellerRating.average} / 5 (${sellerRating.count} ulasan)`
+                      : 'Penjual Baru (Belum ada ulasan)'}
+                  </span>
+                </span>
               </div>
             )}
           </div>
@@ -507,6 +544,15 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Tanya Penjual tentang Produk */}
+      <ProductChatPanel
+        mode="product"
+        productId={product.id}
+        productTitle={product.judul}
+        sellerUid={product.id_penjual}
+        onRequireAuth={() => onRequireAuth('chat')}
+      />
 
       {isAdmin && (
         <AdminDeleteProductModal

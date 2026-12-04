@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ChevronDown,
   ChevronUp,
@@ -10,11 +11,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
+  AdminActivityLogItem,
   AdminEnrichedOrder,
   AdminOrdersOverview,
   ALL_ORDER_STATUSES,
   cancelUnpaidOrderByAdmin,
   fetchAdminOrdersOverview,
+  fetchRecentActivityLogsAdmin,
   PAID_OR_LATER_ORDER_STATUSES,
   resolveDisputeByAdmin,
 } from '../services/adminOrderService';
@@ -38,8 +41,8 @@ function formatWaktuPesanan(ms: number): string {
 
 /**
  * Panel "Semua Pesanan (Admin)":
- * menampilkan ringkasan jumlah per status & total dana ditahan, filter status,
- * urutan terbaru, detail lengkap + escrow, serta tombol pembatalan khusus pesanan menunggu_bayar.
+ * menampilkan ringkasan jumlah per status, total dana escrow ditahan, total komisi 10%,
+ * filter status, urutan terbaru, detail lengkap, moderasi sengketa, dan audit log aktivitas.
  */
 export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
   onOrderCancelled,
@@ -48,6 +51,8 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
   const isAdmin = !authLoading && user?.peran === 'admin';
 
   const [overview, setOverview] = useState<AdminOrdersOverview | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AdminActivityLogItem[]>([]);
+  const [showAuditLogs, setShowAuditLogs] = useState(false);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'semua' | StatusPesanan>(
@@ -72,8 +77,12 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await fetchAdminOrdersOverview();
+      const [data, logs] = await Promise.all([
+        fetchAdminOrdersOverview(),
+        fetchRecentActivityLogsAdmin(40).catch(() => []),
+      ]);
       setOverview(data);
+      setAuditLogs(logs);
     } catch {
       setErrorMsg('Gagal memuat data lengkap pesanan dan escrow admin.');
     } finally {
@@ -106,7 +115,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
             Semua Pesanan (Admin)
           </h2>
           <p className="text-xs text-[#615751]">
-            Pantau seluruh transaksi, perhitungan komisi 10%, dan status dana escrow. Pesanan berstatus menunggu_bayar dapat dibatalkan admin untuk melepas reservasi produk.
+            Pantau seluruh transaksi, pendapatan komisi 10% loopstyle, dana escrow, sengketa dua sisi, dan log aktivitas.
           </p>
         </div>
 
@@ -145,13 +154,21 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
         <>
           {/* Ringkasan Bagian Atas */}
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-4 space-y-1">
                 <p className="text-xs tracking-wider uppercase text-[#615751]">
                   Total Dana Sedang Ditahan (Escrow)
                 </p>
                 <p className="text-2xl font-semibold text-[#8B1E24] tabular-nums">
                   {formatRupiah(overview.totalHeldEscrowAmount)}
+                </p>
+              </div>
+              <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-4 space-y-1">
+                <p className="text-xs tracking-wider uppercase text-[#615751]">
+                  Total Komisi Platform (10% · Selesai)
+                </p>
+                <p className="text-2xl font-semibold text-[#2C2623] tabular-nums">
+                  {formatRupiah(overview.totalPlatformCommissionEarned)}
                 </p>
               </div>
               <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-4 space-y-1">
@@ -274,6 +291,15 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                                 ? `Escrow: ${escrow.status_dana}`
                                 : 'Belum ada dana masuk'}
                             </span>
+                            {order.status_pesanan === 'sengketa' &&
+                              item.dispute?.status_sengketa && (
+                                <>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="text-[#8B1E24] font-medium">
+                                    {item.dispute.status_sengketa}
+                                  </span>
+                                </>
+                              )}
                           </div>
                           <p className="text-sm font-medium text-[#2C2623] truncate">
                             {item.productTitle}
@@ -322,7 +348,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                           className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors whitespace-nowrap shrink-0 self-start md:self-center cursor-pointer"
                         >
                           <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>Selesaikan Sengketa</span>
+                          <span>Tinjau Sengketa</span>
                         </button>
                       )}
                     </div>
@@ -444,7 +470,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                         {(item.shipment || item.dispute || item.rating) && (
                           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-[#E2D8C8] pt-3">
                             {item.shipment && (
-                              <div className="space-y-1">
+                              <div className="space-y-1.5">
                                 <p className="inline-flex items-center gap-1.5 text-xs tracking-wider uppercase text-[#615751]">
                                   <Truck className="w-3.5 h-3.5 text-[#8B1E24]" />
                                   <span>Pengiriman</span>
@@ -460,6 +486,23 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                                   <span className="text-[#615751]">Status Kirim:</span>{' '}
                                   {item.shipment.status_kirim}
                                 </p>
+                                {item.shipment.foto_sebelum_kirim &&
+                                  item.shipment.foto_sebelum_kirim.filter((s) =>
+                                    isSafeImageSrc(s)
+                                  ).length > 0 && (
+                                    <div className="flex flex-wrap gap-2 pt-1">
+                                      {item.shipment.foto_sebelum_kirim
+                                        .filter((s) => isSafeImageSrc(s))
+                                        .map((src, idx) => (
+                                          <img
+                                            key={`${order.id}_adm_pre_${idx}`}
+                                            src={src}
+                                            alt={`Foto sebelum kirim ${idx + 1}`}
+                                            className="w-14 h-14 object-cover border border-[#E2D8C8]"
+                                          />
+                                        ))}
+                                    </div>
+                                  )}
                               </div>
                             )}
 
@@ -482,22 +525,23 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
 
                             {item.dispute && (
                               <div className="md:col-span-2 border border-[#8B1E24]/40 bg-[#F5F0E6] p-3.5 space-y-2">
-                                <p className="text-xs tracking-wider uppercase font-semibold text-[#8B1E24]">
-                                  Detail Sengketa
-                                </p>
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <p className="text-xs tracking-wider uppercase font-semibold text-[#8B1E24]">
+                                    Detail Sengketa
+                                  </p>
+                                  <span className="text-xs font-medium text-[#2C2623]">
+                                    Tahap:{' '}
+                                    {item.dispute.status_sengketa ||
+                                      'menunggu_admin'}
+                                  </span>
+                                </div>
                                 <p className="text-[#2C2623]">
                                   <span className="text-[#615751]">Alasan Pembeli:</span>{' '}
                                   {item.dispute.alasan}
                                 </p>
-                                {item.dispute.keputusan_admin && (
-                                  <p className="text-[#2C2623]">
-                                    <span className="text-[#615751]">Keputusan Admin:</span>{' '}
-                                    <span className="font-medium">
-                                      {item.dispute.keputusan_admin}
-                                    </span>
-                                  </p>
-                                )}
-                                {item.dispute.foto_bukti.filter((s) => isSafeImageSrc(s)).length > 0 && (
+                                {item.dispute.foto_bukti.filter((s) =>
+                                  isSafeImageSrc(s)
+                                ).length > 0 && (
                                   <div className="flex flex-wrap gap-2 pt-1">
                                     {item.dispute.foto_bukti
                                       .filter((s) => isSafeImageSrc(s))
@@ -511,6 +555,53 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                                       ))}
                                   </div>
                                 )}
+                                {item.dispute.tanggapan_penjual && (
+                                  <div className="border-t border-[#E2D8C8] pt-2 space-y-1">
+                                    <p className="text-[#2C2623]">
+                                      <span className="text-[#615751]">
+                                        Pembelaan Penjual:
+                                      </span>{' '}
+                                      {item.dispute.tanggapan_penjual}
+                                    </p>
+                                    {item.dispute.foto_pembelaan &&
+                                      item.dispute.foto_pembelaan.filter((s) =>
+                                        isSafeImageSrc(s)
+                                      ).length > 0 && (
+                                        <div className="flex flex-wrap gap-2">
+                                          {item.dispute.foto_pembelaan
+                                            .filter((s) => isSafeImageSrc(s))
+                                            .map((src, idx) => (
+                                              <img
+                                                key={`${order.id}_adm_def_${idx}`}
+                                                src={src}
+                                                alt={`Pembelaan ${idx + 1}`}
+                                                className="w-14 h-14 object-cover border border-[#E2D8C8]"
+                                              />
+                                            ))}
+                                        </div>
+                                      )}
+                                  </div>
+                                )}
+                                {item.dispute.kurir_retur &&
+                                  item.dispute.resi_retur && (
+                                    <p className="text-[#2C2623] border-t border-[#E2D8C8] pt-2">
+                                      <span className="text-[#615751]">
+                                        Resi Retur Pembeli:
+                                      </span>{' '}
+                                      {item.dispute.kurir_retur} ·{' '}
+                                      {item.dispute.resi_retur}
+                                    </p>
+                                  )}
+                                {item.dispute.keputusan_admin && (
+                                  <p className="text-[#2C2623] border-t border-[#E2D8C8] pt-2">
+                                    <span className="text-[#615751]">
+                                      Keputusan Admin:
+                                    </span>{' '}
+                                    <span className="font-medium">
+                                      {item.dispute.keputusan_admin}
+                                    </span>
+                                  </p>
+                                )}
                               </div>
                             )}
                           </div>
@@ -522,6 +613,61 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
               })}
             </ul>
           )}
+
+          {/* Panel Audit Log Aktivitas Terbaru (Khusus Admin) */}
+          <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-4 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 text-[#2C2623]">
+                <Activity className="w-4 h-4 text-[#8B1E24]" />
+                <h3 className="text-sm font-semibold">
+                  Audit Log Aktivitas Terbaru (Admin)
+                </h3>
+                <span className="text-xs text-[#615751] tabular-nums">
+                  ({auditLogs.length} catatan)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAuditLogs((v) => !v)}
+                className="inline-flex items-center gap-1 px-3 py-1 text-xs font-medium border border-[#E2D8C8] bg-[#FAF6EE] text-[#2C2623] hover:border-[#2C2623] cursor-pointer"
+              >
+                <span>{showAuditLogs ? 'Sembunyikan' : 'Tampilkan'}</span>
+                {showAuditLogs ? (
+                  <ChevronUp className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+
+            {showAuditLogs && (
+              auditLogs.length === 0 ? (
+                <p className="text-xs text-[#615751]">
+                  Belum ada catatan aktivitas tersimpan.
+                </p>
+              ) : (
+                <ul className="divide-y divide-[#E2D8C8] border border-[#E2D8C8] bg-[#FAF6EE] max-h-80 overflow-y-auto">
+                  {auditLogs.map((log) => (
+                    <li key={log.id} className="p-3 text-xs space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-[#2C2623]">
+                          {log.aksi}
+                        </span>
+                        <span className="text-[11px] text-[#615751] tabular-nums">
+                          {formatWaktuPesanan(log.waktuMs)}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-[#615751] tabular-nums">
+                        Pelaku: {log.siapa} · Transisi: {log.status_lama} &rarr;{' '}
+                        {log.status_baru}
+                        {log.alasan ? ` · Catatan: ${log.alasan}` : ''}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )
+            )}
+          </div>
         </>
       ) : null}
 
@@ -573,7 +719,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
             setDisputeError(null);
           }
         }}
-        onResolve={async (decision, keputusanAdmin) => {
+        onResolve={async (resolution, keputusanAdmin) => {
           if (!disputeTarget || user.peran !== 'admin') return;
           setResolvingDispute(true);
           setDisputeError(null);
@@ -582,16 +728,18 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
             await resolveDisputeByAdmin({
               adminUid: user.id,
               orderId: disputeTarget.order.id,
-              decision,
+              resolution,
               keputusanAdmin,
             });
             const resolvedOrderId = disputeTarget.order.id;
             setDisputeTarget(null);
-            setCancelFeedback(
-              decision === 'selesai'
+            const summaryLabel =
+              resolution === 'selesai_penjual'
                 ? `Sengketa pesanan ${resolvedOrderId} diselesaikan untuk Penjual. Dana escrow dicairkan dan tercatat di activity_logs.`
-                : `Sengketa pesanan ${resolvedOrderId} diselesaikan untuk Pembeli (Refund). Dana escrow dikembalikan dan tercatat di activity_logs.`
-            );
+                : resolution === 'menunggu_retur'
+                  ? `Retur fisik untuk sengketa ${resolvedOrderId} disetujui. Dana tetap ditahan di escrow sampai pembeli mengirim barang & penjual mengonfirmasi diterima.`
+                  : `Sengketa pesanan ${resolvedOrderId} diselesaikan dengan Refund langsung ke Pembeli dan tercatat di activity_logs.`;
+            setCancelFeedback(summaryLabel);
             await loadOrders();
             onOrderCancelled?.();
           } catch (err) {

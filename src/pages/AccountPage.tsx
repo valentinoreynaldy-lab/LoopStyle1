@@ -6,6 +6,7 @@ import {
 } from '../components/AdminDeleteProductModal';
 import { AdminOrdersPanel } from '../components/AdminOrdersPanel';
 import { BuyerOrdersSection } from '../components/BuyerOrdersSection';
+import { ProductChatPanel } from '../components/ProductChatPanel';
 import { SellerOrdersSection } from '../components/SellerOrdersSection';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -575,6 +576,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       {isSeller && !isAdmin && (
         <SellerOrdersSection
           sellerUid={user.id}
+          rekeningSimulasi={user.rekening_simulasi}
           orders={sellerOrders}
           loading={loadingData}
           onOrderUpdated={async () => {
@@ -583,6 +585,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           }}
         />
       )}
+
+      {/* Kotak Pesan & Tanya Jawab Produk */}
+      <ProductChatPanel mode="inbox" userId={user.id} />
 
       {/* Pengujian Langsung Aturan Akses Firestore (hanya dirender untuk Admin) */}
       {isAdmin && (

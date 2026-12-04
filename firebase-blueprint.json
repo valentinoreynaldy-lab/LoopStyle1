@@ -315,13 +315,22 @@
         "status_kirim": {
           "type": "string",
           "maxLength": 60
+        },
+        "foto_sebelum_kirim": {
+          "type": "array",
+          "description": "Bukti foto barang/paket sebelum dikirim oleh penjual (1-2 foto)"
+        },
+        "dikirim_pada": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu saat penjual menginput resi untuk batas auto-selesai 48 jam"
         }
       },
       "required": ["id_order", "kurir", "nomor_resi", "status_kirim"]
     },
     "Dispute": {
       "title": "Dispute",
-      "description": "Laporan sengketa pesanan oleh pembeli dengan keputusan admin.",
+      "description": "Laporan sengketa pesanan oleh pembeli dengan pembelaan penjual, pelacakan retur, dan keputusan admin.",
       "type": "object",
       "properties": {
         "id_order": {
@@ -340,6 +349,31 @@
         "keputusan_admin": {
           "type": "string",
           "maxLength": 300
+        },
+        "status_sengketa": {
+          "type": "string",
+          "enum": [
+            "menunggu_admin",
+            "menunggu_retur",
+            "retur_dikirim",
+            "selesai_penjual",
+            "selesai_refund"
+          ]
+        },
+        "tanggapan_penjual": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "foto_pembelaan": {
+          "type": "array"
+        },
+        "kurir_retur": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "resi_retur": {
+          "type": "string",
+          "maxLength": 80
         }
       },
       "required": ["id_order", "alasan", "foto_bukti", "keputusan_admin"]
@@ -371,6 +405,10 @@
           "minLength": 1,
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "waktu": {
+          "type": "string",
+          "format": "date-time"
         }
       },
       "required": ["id_pengirim", "id_penerima", "isi", "id_produk"]

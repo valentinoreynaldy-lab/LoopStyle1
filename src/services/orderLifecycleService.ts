@@ -327,9 +327,9 @@ export async function payOrderSimulation(params: {
 }
 
 /**
- * Penjual menginput kurir dan nomor resi secara atomik:
+ * Penjual menginput kurir, nomor resi, dan 1-2 foto bukti kondisi paket sebelum dikirim:
  * - Mengubah status pesanan `dibayar` -> `dikirim`
- * - Membuat/memperbarui dokumen `shipments/{orderId}`
+ * - Membuat dokumen `shipments/{orderId}` berisi `foto_sebelum_kirim` & `dikirim_pada`
  * - Mencatat ke `activity_logs`
  */
 export async function shipOrderBySeller(params: {
@@ -337,8 +337,9 @@ export async function shipOrderBySeller(params: {
   orderId: string;
   kurir: string;
   nomorResi: string;
+  fotoSebelumKirim: string[];
 }): Promise<void> {
-  const { sellerUid, orderId, kurir, nomorResi } = params;
+  const { sellerUid, orderId, kurir, nomorResi, fotoSebelumKirim } = params;
   const cleanKurir = sanitizeText(kurir, 60);
   const cleanResi = sanitizeText(nomorResi, 80);
 
@@ -347,6 +348,19 @@ export async function shipOrderBySeller(params: {
   }
   if (cleanResi.length < 3) {
     throw new Error('Nomor resi harus diisi (minimal 3 karakter).');
+  }
+  if (fotoSebelumKirim.length < 1 || fotoSebelumKirim.length > 2) {
+    throw new Error(
+      'Wajib mengunggah 1 sampai 2 foto kondisi barang/paket sebelum dikirim.'
+    );
+  }
+  const cleanPreShipPhotos = fotoSebelumKirim.filter(
+    (src) => isSafeImageSrc(src) && src.length <= 350000
+  );
+  if (cleanPreShipPhotos.length !== fotoSebelumKirim.length) {
+    throw new Error(
+      'Terdapat file foto sebelum kirim yang tidak valid atau terlalu besar.'
+    );
   }
 
   const orderRef = doc(db, COLLECTIONS.ORDERS, orderId);
@@ -377,30 +391,27 @@ export async function shipOrderBySeller(params: {
           `Pesanan berstatus "${order.status_pesanan}" tidak dapat dikirim. Pengiriman hanya untuk pesanan berstatus dibayar.`
         );
       }
+      if (shipmentSnap.exists()) {
+        throw new Error('Data pengiriman untuk pesanan ini sudah tercatat.');
+      }
 
       tx.update(orderRef, {
         status_pesanan: 'dikirim',
       });
 
-      if (shipmentSnap.exists()) {
-        tx.update(shipmentRef, {
-          kurir: cleanKurir,
-          nomor_resi: cleanResi,
-          status_kirim: 'dikirim',
-        });
-      } else {
-        tx.set(shipmentRef, {
-          id_order: orderId,
-          kurir: cleanKurir,
-          nomor_resi: cleanResi,
-          status_kirim: 'dikirim',
-        });
-      }
+      tx.set(shipmentRef, {
+        id_order: orderId,
+        kurir: cleanKurir,
+        nomor_resi: cleanResi,
+        status_kirim: 'dikirim',
+        foto_sebelum_kirim: cleanPreShipPhotos,
+        dikirim_pada: serverTimestamp(),
+      });
 
       tx.set(logRef, {
         siapa: sellerUid,
         aksi: sanitizeText(
-          `Penjual mengirim pesanan via ${cleanKurir} (Resi: ${cleanResi})`,
+          `Penjual mengirim pesanan via ${cleanKurir} (Resi: ${cleanResi}) beserta ${cleanPreShipPhotos.length} foto bukti`,
           200
         ),
         id_order: orderId,
@@ -419,7 +430,7 @@ export async function shipOrderBySeller(params: {
       error,
       OperationType.UPDATE,
       `${COLLECTIONS.ORDERS}/${orderId}`,
-      'Gagal menyimpan data pengiriman. Pastikan pesanan sudah dibayar dan coba lagi.'
+      'Gagal menyimpan data pengiriman. Pastikan pesanan sudah dibayar dan foto bukti terlampir.'
     );
   }
 }
@@ -528,11 +539,222 @@ export async function confirmOrderReceivedByBuyer(params: {
 }
 
 /**
- * Pembeli mengajukan sengketa secara atomik:
+ * Pembeli membatalkan pesanan yang masih berstatus `menunggu_bayar` secara atomik:
+ * - Status pesanan -> `dibatalkan`
+ * - Produk kembali `aktif` bila sedang direservasi oleh pembeli tersebut
+ * - Item keranjang terkait dihapus bila masih ada
+ */
+export async function cancelUnpaidOrderByBuyer(params: {
+  buyerUid: string;
+  orderId: string;
+  alasan?: string;
+}): Promise<void> {
+  const { buyerUid, orderId, alasan = '' } = params;
+  const cleanReason = sanitizeText(alasan, 400);
+  const orderRef = doc(db, COLLECTIONS.ORDERS, orderId);
+  const logRef = doc(
+    db,
+    COLLECTIONS.ACTIVITY_LOGS,
+    `log_buyer_cancel_${orderId}_${Date.now()}`
+  );
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) {
+        throw new Error('Pesanan tidak ditemukan.');
+      }
+      const order = orderSnap.data() as OrderDoc;
+
+      if (order.id_pembeli !== buyerUid) {
+        throw new Error('Anda hanya dapat membatalkan pesanan milik akun Anda.');
+      }
+      if (order.status_pesanan !== 'menunggu_bayar') {
+        throw new Error(
+          `Pesanan berstatus "${order.status_pesanan}" tidak dapat dibatalkan.`
+        );
+      }
+
+      const productRef = doc(db, COLLECTIONS.PRODUCTS, order.id_produk);
+      const cartRef = doc(
+        db,
+        COLLECTIONS.CARTS,
+        `${buyerUid}_${order.id_produk}`
+      );
+      const [productSnap, cartSnap] = await Promise.all([
+        tx.get(productRef),
+        tx.get(cartRef),
+      ]);
+
+      tx.update(orderRef, {
+        status_pesanan: 'dibatalkan',
+      });
+
+      if (productSnap.exists()) {
+        const product = productSnap.data() as ProductDoc;
+        if (
+          product.status_produk === 'direservasi' &&
+          product.id_pereservasi === buyerUid
+        ) {
+          tx.update(productRef, {
+            status_produk: 'aktif',
+            id_pereservasi: '',
+            reservasi_hingga: null,
+          });
+        }
+      }
+
+      if (cartSnap.exists()) {
+        tx.delete(cartRef);
+      }
+
+      tx.set(logRef, {
+        siapa: buyerUid,
+        aksi: sanitizeText(`Pembeli membatalkan pesanan ${orderId}`, 200),
+        id_order: orderId,
+        id_produk: order.id_produk,
+        id_penjual: order.id_penjual,
+        ...(cleanReason ? { alasan: cleanReason } : {}),
+        status_lama: 'menunggu_bayar',
+        status_baru: 'dibatalkan',
+        waktu: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (!isFirestorePermissionOrTechnicalError(error)) {
+      throw error;
+    }
+    logTechErrorAndThrowFriendly(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.ORDERS}/${orderId}`,
+      'Gagal membatalkan pesanan. Silakan coba lagi.'
+    );
+  }
+}
+
+export const AUTO_COMPLETE_HOURS = 48;
+
+/**
+ * Penjual mengklaim penyelesaian otomatis setelah 48 jam sejak `dikirim_pada`
+ * apabila pembeli tidak mengajukan sengketa.
+ */
+export async function claimAutoCompleteBySeller(params: {
+  sellerUid: string;
+  orderId: string;
+}): Promise<void> {
+  const { sellerUid, orderId } = params;
+  const orderRef = doc(db, COLLECTIONS.ORDERS, orderId);
+  const escrowRef = doc(db, COLLECTIONS.ESCROW, orderId);
+  const shipmentRef = doc(db, COLLECTIONS.SHIPMENTS, orderId);
+  const logRef = doc(
+    db,
+    COLLECTIONS.ACTIVITY_LOGS,
+    `log_autocomp_${orderId}_${Date.now()}`
+  );
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [orderSnap, escrowSnap, shipmentSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(escrowRef),
+        tx.get(shipmentRef),
+      ]);
+
+      if (!orderSnap.exists()) {
+        throw new Error('Pesanan tidak ditemukan.');
+      }
+      const order = orderSnap.data() as OrderDoc;
+
+      if (order.id_penjual !== sellerUid) {
+        throw new Error('Anda hanya dapat menyelesaikan pesanan produk milik Anda.');
+      }
+      if (
+        order.status_pesanan !== 'dikirim' &&
+        order.status_pesanan !== 'diterima'
+      ) {
+        throw new Error(
+          `Pesanan berstatus "${order.status_pesanan}" tidak memenuhi syarat auto-selesai.`
+        );
+      }
+
+      if (!shipmentSnap.exists()) {
+        throw new Error('Data pengiriman tidak ditemukan.');
+      }
+      const shipment = shipmentSnap.data() as ShipmentDoc;
+      if (
+        !shipment.dikirim_pada ||
+        typeof shipment.dikirim_pada.toMillis !== 'function'
+      ) {
+        throw new Error(
+          'Waktu pengiriman belum tercatat sehingga auto-selesai 48 jam belum tersedia.'
+        );
+      }
+
+      const deadlineMs =
+        shipment.dikirim_pada.toMillis() + AUTO_COMPLETE_HOURS * 3600 * 1000;
+      if (Date.now() < deadlineMs) {
+        const remainingHours = Math.ceil((deadlineMs - Date.now()) / (3600 * 1000));
+        throw new Error(
+          `Batas waktu 48 jam belum lewat. Sisa sekitar ${remainingHours} jam lagi.`
+        );
+      }
+
+      if (!escrowSnap.exists()) {
+        throw new Error('Data escrow untuk pesanan ini tidak ditemukan.');
+      }
+      const escrow = escrowSnap.data() as EscrowDoc;
+      if (escrow.status_dana !== 'ditahan') {
+        throw new Error('Dana escrow sudah tidak berstatus ditahan.');
+      }
+
+      const komisi =
+        typeof order.komisi === 'number' && Number.isFinite(order.komisi)
+          ? order.komisi
+          : Math.round(order.harga * MARKETPLACE_CONFIG.PERSENTASE_KOMISI);
+      const netPenjual = Math.max(0, order.harga - komisi + order.ongkir);
+
+      tx.update(orderRef, {
+        status_pesanan: 'selesai',
+      });
+      tx.update(escrowRef, {
+        status_dana: 'dicairkan',
+      });
+      tx.update(shipmentRef, {
+        status_kirim: 'diterima',
+      });
+      tx.set(logRef, {
+        siapa: sellerUid,
+        aksi: sanitizeText(
+          `Klaim auto-selesai (>48 jam kirim) · Escrow dicairkan (Bersih penjual: ${formatRupiah(netPenjual)})`,
+          200
+        ),
+        id_order: orderId,
+        id_produk: order.id_produk,
+        id_penjual: sellerUid,
+        status_lama: order.status_pesanan,
+        status_baru: 'selesai',
+        waktu: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (!isFirestorePermissionOrTechnicalError(error)) {
+      throw error;
+    }
+    logTechErrorAndThrowFriendly(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.ORDERS}/${orderId}`,
+      'Gagal memproses auto-selesai 48 jam. Pastikan batas waktu 48 jam sudah terlewati.'
+    );
+  }
+}
+
+/**
+ * Pembeli mengajukan pengembalian / sengketa secara atomik (wajib >= 1 foto bukti nyata):
  * - Mengubah status pesanan `dikirim`/`diterima` -> `sengketa`
- * - Membuat dokumen `disputes/{orderId}` dengan alasan & maksimal 5 foto bukti
- * - Dana escrow tetap berstatus `ditahan` sampai keputusan admin
- * - Mencatat ke `activity_logs`
+ * - Membuat dokumen `disputes/{orderId}` dengan alasan, 1..5 foto bukti, dan `status_sengketa: 'menunggu_admin'`
+ * - Dana escrow tetap berstatus `ditahan` sampai keputusan admin / retur selesai
  */
 export async function submitDisputeByBuyer(params: {
   buyerUid: string;
@@ -544,7 +766,12 @@ export async function submitDisputeByBuyer(params: {
   const cleanReason = sanitizeText(alasan, 500);
 
   if (cleanReason.length < 5) {
-    throw new Error('Alasan sengketa minimal 5 karakter.');
+    throw new Error('Alasan pengembalian/sengketa minimal 5 karakter.');
+  }
+  if (fotoBukti.length < 1) {
+    throw new Error(
+      'Wajib melampirkan minimal 1 foto bukti nyata kondisi barang.'
+    );
   }
   if (fotoBukti.length > MAX_PHOTO_COUNT) {
     throw new Error(`Maksimal ${MAX_PHOTO_COUNT} foto bukti yang diperbolehkan.`);
@@ -600,11 +827,15 @@ export async function submitDisputeByBuyer(params: {
         alasan: cleanReason,
         foto_bukti: cleanPhotos,
         keputusan_admin: '',
+        status_sengketa: 'menunggu_admin',
       });
 
       tx.set(logRef, {
         siapa: buyerUid,
-        aksi: sanitizeText(`Pembeli mengajukan sengketa pesanan ${orderId}`, 200),
+        aksi: sanitizeText(
+          `Pembeli mengajukan pengembalian/sengketa pesanan ${orderId}`,
+          200
+        ),
         id_order: orderId,
         id_produk: order.id_produk,
         id_penjual: order.id_penjual,
@@ -622,7 +853,304 @@ export async function submitDisputeByBuyer(params: {
       error,
       OperationType.UPDATE,
       `${COLLECTIONS.ORDERS}/${orderId}`,
-      'Gagal mengajukan sengketa. Silakan periksa data lalu coba lagi.'
+      'Gagal mengajukan pengembalian/sengketa. Pastikan foto bukti terlampir lalu coba lagi.'
+    );
+  }
+}
+
+/**
+ * Penjual mengirimkan pembelaan & maksimal 3 foto pembanding saat sengketa menunggu tinjauan Admin.
+ */
+export async function submitDisputeDefenseBySeller(params: {
+  sellerUid: string;
+  orderId: string;
+  tanggapanPenjual: string;
+  fotoPembelaan: string[];
+}): Promise<void> {
+  const { sellerUid, orderId, tanggapanPenjual, fotoPembelaan } = params;
+  const cleanDefense = sanitizeText(tanggapanPenjual, 500);
+
+  if (cleanDefense.length < 3) {
+    throw new Error('Tanggapan pembelaan penjual minimal 3 karakter.');
+  }
+  if (fotoPembelaan.length > 3) {
+    throw new Error('Maksimal 3 foto bukti pembelaan yang diperbolehkan.');
+  }
+  const cleanPhotos = fotoPembelaan.filter(
+    (src) => isSafeImageSrc(src) && src.length <= 350000
+  );
+  if (cleanPhotos.length !== fotoPembelaan.length) {
+    throw new Error(
+      'Terdapat file foto pembelaan yang tidak valid atau terlalu besar.'
+    );
+  }
+
+  const orderRef = doc(db, COLLECTIONS.ORDERS, orderId);
+  const disputeRef = doc(db, COLLECTIONS.DISPUTES, orderId);
+  const logRef = doc(
+    db,
+    COLLECTIONS.ACTIVITY_LOGS,
+    `log_defense_${orderId}_${Date.now()}`
+  );
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [orderSnap, disputeSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(disputeRef),
+      ]);
+
+      if (!orderSnap.exists()) {
+        throw new Error('Pesanan tidak ditemukan.');
+      }
+      const order = orderSnap.data() as OrderDoc;
+      if (order.id_penjual !== sellerUid) {
+        throw new Error('Anda hanya dapat menanggapi sengketa produk Anda.');
+      }
+      if (order.status_pesanan !== 'sengketa') {
+        throw new Error('Pesanan ini tidak sedang berada dalam sengketa.');
+      }
+      if (!disputeSnap.exists()) {
+        throw new Error('Dokumen sengketa tidak ditemukan.');
+      }
+      const dispute = disputeSnap.data() as DisputeDoc;
+      if (
+        dispute.status_sengketa &&
+        dispute.status_sengketa !== 'menunggu_admin'
+      ) {
+        throw new Error(
+          'Tahap pembelaan penjual sudah ditutup untuk sengketa ini.'
+        );
+      }
+
+      tx.update(disputeRef, {
+        tanggapan_penjual: cleanDefense,
+        foto_pembelaan: cleanPhotos,
+      });
+
+      tx.set(logRef, {
+        siapa: sellerUid,
+        aksi: sanitizeText(
+          `Penjual mengirim pembelaan sengketa pesanan ${orderId}`,
+          200
+        ),
+        id_order: orderId,
+        id_produk: order.id_produk,
+        id_penjual: sellerUid,
+        alasan: sanitizeText(cleanDefense, 400),
+        status_lama: 'sengketa',
+        status_baru: 'sengketa',
+        waktu: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (!isFirestorePermissionOrTechnicalError(error)) {
+      throw error;
+    }
+    logTechErrorAndThrowFriendly(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.DISPUTES}/${orderId}`,
+      'Gagal mengirim tanggapan pembelaan. Silakan coba lagi.'
+    );
+  }
+}
+
+/**
+ * Pembeli menginput kurir dan resi pengembalian barang setelah Admin menyetujui retur fisik.
+ */
+export async function submitReturnTrackingByBuyer(params: {
+  buyerUid: string;
+  orderId: string;
+  kurirRetur: string;
+  resiRetur: string;
+}): Promise<void> {
+  const { buyerUid, orderId, kurirRetur, resiRetur } = params;
+  const cleanKurir = sanitizeText(kurirRetur, 60);
+  const cleanResi = sanitizeText(resiRetur, 80);
+
+  if (cleanKurir.length < 2) {
+    throw new Error('Kurir pengembalian harus diisi (minimal 2 karakter).');
+  }
+  if (cleanResi.length < 3) {
+    throw new Error('Nomor resi pengembalian harus diisi (minimal 3 karakter).');
+  }
+
+  const orderRef = doc(db, COLLECTIONS.ORDERS, orderId);
+  const disputeRef = doc(db, COLLECTIONS.DISPUTES, orderId);
+  const logRef = doc(
+    db,
+    COLLECTIONS.ACTIVITY_LOGS,
+    `log_retship_${orderId}_${Date.now()}`
+  );
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [orderSnap, disputeSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(disputeRef),
+      ]);
+
+      if (!orderSnap.exists()) {
+        throw new Error('Pesanan tidak ditemukan.');
+      }
+      const order = orderSnap.data() as OrderDoc;
+      if (order.id_pembeli !== buyerUid) {
+        throw new Error('Anda hanya dapat mengisi resi retur untuk pesanan Anda.');
+      }
+      if (order.status_pesanan !== 'sengketa') {
+        throw new Error('Pesanan ini tidak sedang dalam proses sengketa.');
+      }
+      if (!disputeSnap.exists()) {
+        throw new Error('Dokumen sengketa tidak ditemukan.');
+      }
+      const dispute = disputeSnap.data() as DisputeDoc;
+      if (dispute.status_sengketa !== 'menunggu_retur') {
+        throw new Error(
+          'Pengembalian barang belum disetujui Admin atau resi retur sudah dikirim.'
+        );
+      }
+
+      tx.update(disputeRef, {
+        kurir_retur: cleanKurir,
+        resi_retur: cleanResi,
+        status_sengketa: 'retur_dikirim',
+      });
+
+      tx.set(logRef, {
+        siapa: buyerUid,
+        aksi: sanitizeText(
+          `Pembeli mengirim barang retur (${cleanKurir} · ${cleanResi})`,
+          200
+        ),
+        id_order: orderId,
+        id_produk: order.id_produk,
+        id_penjual: order.id_penjual,
+        status_lama: 'sengketa',
+        status_baru: 'sengketa',
+        waktu: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (!isFirestorePermissionOrTechnicalError(error)) {
+      throw error;
+    }
+    logTechErrorAndThrowFriendly(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.DISPUTES}/${orderId}`,
+      'Gagal menyimpan resi pengembalian barang. Silakan coba lagi.'
+    );
+  }
+}
+
+/**
+ * Penjual mengonfirmasi barang retur telah diterima kembali secara fisik:
+ * - Status pesanan `sengketa` -> `refund`
+ * - Dana escrow `ditahan` -> `dikembalikan` ke pembeli
+ * - `disputes.status_sengketa` -> `selesai_refund`
+ * - Produk kembali berstatus `aktif` agar penjual bisa menjualnya lagi
+ */
+export async function confirmReturnReceivedBySeller(params: {
+  sellerUid: string;
+  orderId: string;
+}): Promise<void> {
+  const { sellerUid, orderId } = params;
+  const orderRef = doc(db, COLLECTIONS.ORDERS, orderId);
+  const disputeRef = doc(db, COLLECTIONS.DISPUTES, orderId);
+  const escrowRef = doc(db, COLLECTIONS.ESCROW, orderId);
+  const logRef = doc(
+    db,
+    COLLECTIONS.ACTIVITY_LOGS,
+    `log_retok_${orderId}_${Date.now()}`
+  );
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [orderSnap, disputeSnap, escrowSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(disputeRef),
+        tx.get(escrowRef),
+      ]);
+
+      if (!orderSnap.exists()) {
+        throw new Error('Pesanan tidak ditemukan.');
+      }
+      const order = orderSnap.data() as OrderDoc;
+      if (order.id_penjual !== sellerUid) {
+        throw new Error('Anda hanya dapat mengonfirmasi retur produk milik Anda.');
+      }
+      if (order.status_pesanan !== 'sengketa') {
+        throw new Error('Pesanan tidak berada dalam status sengketa.');
+      }
+      if (!disputeSnap.exists()) {
+        throw new Error('Dokumen sengketa tidak ditemukan.');
+      }
+      const dispute = disputeSnap.data() as DisputeDoc;
+      if (dispute.status_sengketa !== 'retur_dikirim') {
+        throw new Error(
+          'Pembeli belum mengirimkan resi barang retur atau retur sudah diproses.'
+        );
+      }
+      if (!escrowSnap.exists()) {
+        throw new Error('Data escrow pesanan tidak ditemukan.');
+      }
+      const escrow = escrowSnap.data() as EscrowDoc;
+      if (escrow.status_dana !== 'ditahan') {
+        throw new Error('Dana escrow sudah tidak berstatus ditahan.');
+      }
+
+      const productRef = doc(db, COLLECTIONS.PRODUCTS, order.id_produk);
+      const productSnap = await tx.get(productRef);
+
+      tx.update(orderRef, {
+        status_pesanan: 'refund',
+      });
+      tx.update(escrowRef, {
+        status_dana: 'dikembalikan',
+      });
+      tx.update(disputeRef, {
+        status_sengketa: 'selesai_refund',
+      });
+
+      if (productSnap.exists()) {
+        const product = productSnap.data() as ProductDoc;
+        if (
+          product.status_produk === 'terjual' &&
+          product.id_order === orderId
+        ) {
+          tx.update(productRef, {
+            status_produk: 'aktif',
+            id_pereservasi: '',
+            reservasi_hingga: null,
+            id_order: '',
+          });
+        }
+      }
+
+      tx.set(logRef, {
+        siapa: sellerUid,
+        aksi: sanitizeText(
+          `Penjual konfirmasi barang retur diterima · Dana di-refund & produk diaktifkan kembali`,
+          200
+        ),
+        id_order: orderId,
+        id_produk: order.id_produk,
+        id_penjual: sellerUid,
+        status_lama: 'sengketa',
+        status_baru: 'refund',
+        waktu: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (!isFirestorePermissionOrTechnicalError(error)) {
+      throw error;
+    }
+    logTechErrorAndThrowFriendly(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.ORDERS}/${orderId}`,
+      'Gagal mengonfirmasi penerimaan retur. Silakan coba lagi.'
     );
   }
 }

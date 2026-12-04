@@ -10,6 +10,7 @@ import {
 } from 'firebase/firestore';
 import { MARKETPLACE_CONFIG } from '../config/marketplaceConfig';
 import {
+  ActivityLogDoc,
   COLLECTIONS,
   DisputeDoc,
   EscrowDoc,
@@ -68,6 +69,12 @@ export interface AdminOrdersOverview {
   orders: AdminEnrichedOrder[];
   countsByStatus: Record<StatusPesanan, number>;
   totalHeldEscrowAmount: number;
+  totalPlatformCommissionEarned: number;
+}
+
+export interface AdminActivityLogItem extends ActivityLogDoc {
+  id: string;
+  waktuMs: number;
 }
 
 function getOrderTimestampMs(order: OrderDoc): number {
@@ -239,6 +246,8 @@ export async function fetchAdminOrdersOverview(): Promise<AdminOrdersOverview> {
     refund: 0,
   };
 
+  let totalPlatformCommissionEarned = 0;
+
   const enriched: AdminEnrichedOrder[] = rawOrders
     .map((order) => {
       if (order.status_pesanan in countsByStatus) {
@@ -252,9 +261,14 @@ export async function fetchAdminOrdersOverview(): Promise<AdminOrdersOverview> {
       const shipment = shipmentMap.get(order.id) || null;
       const dispute = disputeMap.get(order.id) || null;
       const rating = ratingMap.get(order.id) || null;
-      const komisiHitung = Math.round(
-        order.harga * MARKETPLACE_CONFIG.PERSENTASE_KOMISI
-      );
+      const komisiHitung =
+        typeof order.komisi === 'number' && Number.isFinite(order.komisi)
+          ? order.komisi
+          : Math.round(order.harga * MARKETPLACE_CONFIG.PERSENTASE_KOMISI);
+
+      if (order.status_pesanan === 'selesai') {
+        totalPlatformCommissionEarned += komisiHitung;
+      }
 
       return {
         order,
@@ -278,6 +292,7 @@ export async function fetchAdminOrdersOverview(): Promise<AdminOrdersOverview> {
     orders: enriched,
     countsByStatus,
     totalHeldEscrowAmount,
+    totalPlatformCommissionEarned,
   };
 }
 
@@ -425,20 +440,25 @@ export async function cancelUnpaidOrderByAdmin(params: {
   }
 }
 
+export type AdminDisputeResolution =
+  | 'selesai_penjual'
+  | 'menunggu_retur'
+  | 'selesai_refund';
+
 /**
- * Menyelesaikan sengketa pesanan oleh Admin secara atomik:
- * - Hanya untuk pesanan berstatus `sengketa` dengan dokumen `disputes/{orderId}` & `escrow/{orderId}` (`ditahan`).
- * - Jika `decision === 'selesai'`: status pesanan -> `selesai`, dana escrow -> `dicairkan` ke penjual.
- * - Jika `decision === 'refund'`: status pesanan -> `refund`, dana escrow -> `dikembalikan` ke pembeli.
- * - Mencatat `keputusan_admin` pada `disputes/{orderId}` dan log ke `activity_logs`.
+ * Menyelesaikan atau memproses sengketa pesanan oleh Admin secara atomik:
+ * - `selesai_penjual`: status pesanan -> `selesai`, dana escrow -> `dicairkan` ke penjual.
+ * - `menunggu_retur`: pesanan tetap `sengketa` & dana tetap `ditahan`, pembeli diminta mengirim barang retur terlebih dahulu.
+ * - `selesai_refund`: status pesanan -> `refund`, dana escrow -> `dikembalikan` langsung ke pembeli.
+ * - Mencatat `keputusan_admin` & `status_sengketa` pada `disputes/{orderId}` serta log ke `activity_logs`.
  */
 export async function resolveDisputeByAdmin(params: {
   adminUid: string;
   orderId: string;
-  decision: 'selesai' | 'refund';
+  resolution: AdminDisputeResolution;
   keputusanAdmin: string;
 }): Promise<void> {
-  const { adminUid, orderId, decision, keputusanAdmin } = params;
+  const { adminUid, orderId, resolution, keputusanAdmin } = params;
   const cleanDecision = sanitizeText(keputusanAdmin, 300);
 
   if (cleanDecision.length < 3) {
@@ -486,11 +506,36 @@ export async function resolveDisputeByAdmin(params: {
         throw new Error('Dokumen sengketa untuk pesanan ini tidak ditemukan.');
       }
 
+      if (resolution === 'menunggu_retur') {
+        tx.update(disputeRef, {
+          keputusan_admin: cleanDecision,
+          status_sengketa: 'menunggu_retur',
+        });
+
+        tx.set(logRef, {
+          siapa: adminUid,
+          aksi: sanitizeText(
+            `Admin setujui retur fisik untuk sengketa ${orderId} · Dana tetap ditahan sampai barang kembali`,
+            200
+          ),
+          id_order: orderId,
+          id_produk: order.id_produk,
+          id_penjual: order.id_penjual,
+          alasan: cleanDecision,
+          status_lama: 'sengketa',
+          status_baru: 'sengketa',
+          waktu: serverTimestamp(),
+        });
+        return;
+      }
+
+      const nextOrderStatus: StatusPesanan =
+        resolution === 'selesai_penjual' ? 'selesai' : 'refund';
       const nextEscrowStatus =
-        decision === 'selesai' ? 'dicairkan' : 'dikembalikan';
+        resolution === 'selesai_penjual' ? 'dicairkan' : 'dikembalikan';
 
       tx.update(orderRef, {
-        status_pesanan: decision,
+        status_pesanan: nextOrderStatus,
       });
 
       tx.update(escrowRef, {
@@ -499,14 +544,15 @@ export async function resolveDisputeByAdmin(params: {
 
       tx.update(disputeRef, {
         keputusan_admin: cleanDecision,
+        status_sengketa: resolution,
       });
 
       tx.set(logRef, {
         siapa: adminUid,
         aksi: sanitizeText(
-          decision === 'selesai'
+          resolution === 'selesai_penjual'
             ? `Admin menangkan penjual pada sengketa ${orderId} · Dana dicairkan`
-            : `Admin menangkan pembeli pada sengketa ${orderId} · Dana di-refund`,
+            : `Admin menangkan pembeli pada sengketa ${orderId} · Dana di-refund langsung`,
           200
         ),
         id_order: orderId,
@@ -514,7 +560,7 @@ export async function resolveDisputeByAdmin(params: {
         id_penjual: order.id_penjual,
         alasan: cleanDecision,
         status_lama: 'sengketa',
-        status_baru: decision,
+        status_baru: nextOrderStatus,
         waktu: serverTimestamp(),
       });
     });
@@ -527,6 +573,39 @@ export async function resolveDisputeByAdmin(params: {
       OperationType.UPDATE,
       `${COLLECTIONS.ORDERS}/${orderId}`,
       'Gagal menyelesaikan sengketa pesanan. Pastikan status masih sengketa dan coba lagi.'
+    );
+  }
+}
+
+/**
+ * Mengambil catatan audit aktivitas terbaru khusus untuk Admin (diurutkan dari terbaru).
+ */
+export async function fetchRecentActivityLogsAdmin(
+  limitCount = 40
+): Promise<AdminActivityLogItem[]> {
+  try {
+    const snap = await getDocs(collection(db, COLLECTIONS.ACTIVITY_LOGS));
+    return snap.docs
+      .map((d) => {
+        const data = d.data() as ActivityLogDoc;
+        const waktuMs =
+          data.waktu && typeof data.waktu.toMillis === 'function'
+            ? data.waktu.toMillis()
+            : 0;
+        return {
+          ...data,
+          id: d.id,
+          waktuMs,
+        };
+      })
+      .sort((a, b) => b.waktuMs - a.waktuMs)
+      .slice(0, limitCount);
+  } catch (error) {
+    logAdminErrorAndThrowFriendly(
+      error,
+      OperationType.LIST,
+      COLLECTIONS.ACTIVITY_LOGS,
+      'Gagal memuat audit log aktivitas admin.'
     );
   }
 }

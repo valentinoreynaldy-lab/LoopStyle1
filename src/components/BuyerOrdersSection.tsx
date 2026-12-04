@@ -4,22 +4,29 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   CreditCard,
+  RotateCcw,
   ShieldCheck,
   Star,
   Trash2,
   Truck,
   Upload,
   X,
+  XCircle,
 } from 'lucide-react';
 import { formatRupiah } from '../services/catalogService';
 import {
+  AUTO_COMPLETE_HOURS,
+  cancelUnpaidOrderByBuyer,
   confirmOrderReceivedByBuyer,
   EnrichedUserOrder,
   payOrderSimulation,
   submitDisputeByBuyer,
   submitOrderRatingByBuyer,
+  submitReturnTrackingByBuyer,
 } from '../services/orderLifecycleService';
+import { StatusSengketa } from '../types/database';
 import {
   isSafeImageSrc,
   MAX_PHOTO_COUNT,
@@ -50,6 +57,23 @@ function formatOrderTime(ms: number): string {
   }).format(new Date(ms));
 }
 
+function formatDisputeStageLabel(stage?: StatusSengketa): string {
+  switch (stage) {
+    case 'menunggu_admin':
+      return 'Menunggu peninjauan Admin';
+    case 'menunggu_retur':
+      return 'Retur disetujui — silakan kirim barang kembali';
+    case 'retur_dikirim':
+      return 'Barang retur dikirim — menunggu konfirmasi penjual';
+    case 'selesai_penjual':
+      return 'Selesai (dana dicairkan ke penjual)';
+    case 'selesai_refund':
+      return 'Selesai (dana dikembalikan ke pembeli)';
+    default:
+      return 'Menunggu peninjauan Admin';
+  }
+}
+
 export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
   buyerUid,
   orders,
@@ -63,17 +87,27 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
 
   // Konfirmasi bayar simulasi
   const [payTarget, setPayTarget] = useState<EnrichedUserOrder | null>(null);
-  // Konfirmasi terima barang
+  // Batalkan pesanan menunggu_bayar
+  const [cancelTarget, setCancelTarget] = useState<EnrichedUserOrder | null>(
+    null
+  );
+  const [cancelReason, setCancelReason] = useState('');
+  // Konfirmasi barang sesuai
   const [confirmTarget, setConfirmTarget] = useState<EnrichedUserOrder | null>(
     null
   );
-  // Form ajukan sengketa
+  // Form ajukan pengembalian / sengketa (wajib >= 1 foto bukti)
   const [disputeTarget, setDisputeTarget] = useState<EnrichedUserOrder | null>(
     null
   );
   const [disputeReason, setDisputeReason] = useState('');
   const [disputePhotos, setDisputePhotos] = useState<string[]>([]);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+
+  // Input resi pengembalian barang (retur)
+  const [returnTargetId, setReturnTargetId] = useState<string | null>(null);
+  const [returnCourier, setReturnCourier] = useState('JNE');
+  const [returnResi, setReturnResi] = useState('');
 
   // Form ulasan per order
   const [ratingTargetId, setRatingTargetId] = useState<string | null>(null);
@@ -98,6 +132,33 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Gagal memproses pembayaran.'
+      );
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleCancelOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!cancelTarget) return;
+    setBusyOrderId(cancelTarget.order.id);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      await cancelUnpaidOrderByBuyer({
+        buyerUid,
+        orderId: cancelTarget.order.id,
+        alasan: cancelReason,
+      });
+      setFeedback(
+        `Pesanan ${cancelTarget.order.id} berhasil dibatalkan. Produk "${cancelTarget.productTitle}" kini kembali aktif.`
+      );
+      setCancelTarget(null);
+      setCancelReason('');
+      await onOrderUpdated();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Gagal membatalkan pesanan.'
       );
     } finally {
       setBusyOrderId(null);
@@ -161,6 +222,12 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
   const handleSubmitDispute = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!disputeTarget) return;
+    if (disputePhotos.length < 1) {
+      setErrorMsg(
+        'Wajib melampirkan minimal 1 foto bukti nyata kondisi barang.'
+      );
+      return;
+    }
     setBusyOrderId(disputeTarget.order.id);
     setErrorMsg(null);
     setFeedback(null);
@@ -172,7 +239,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
         fotoBukti: disputePhotos,
       });
       setFeedback(
-        `Sengketa pesanan ${disputeTarget.order.id} berhasil diajukan. Dana tetap ditahan di escrow sampai Admin meninjau bukti.`
+        `Pengembalian / sengketa pesanan ${disputeTarget.order.id} berhasil diajukan. Dana tetap ditahan di escrow sampai Admin meninjau bukti kedua belah pihak.`
       );
       setDisputeTarget(null);
       setDisputeReason('');
@@ -181,6 +248,38 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Gagal mengajukan sengketa.'
+      );
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleSubmitReturnTracking = async (
+    e: React.FormEvent,
+    orderId: string
+  ) => {
+    e.preventDefault();
+    setBusyOrderId(orderId);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      await submitReturnTrackingByBuyer({
+        buyerUid,
+        orderId,
+        kurirRetur: returnCourier,
+        resiRetur: returnResi,
+      });
+      setFeedback(
+        `Resi pengembalian (${returnCourier} · ${returnResi}) tersimpan. Dana akan di-refund setelah penjual mengonfirmasi barang retur diterima.`
+      );
+      setReturnTargetId(null);
+      setReturnResi('');
+      await onOrderUpdated();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan resi pengembalian.'
       );
     } finally {
       setBusyOrderId(null);
@@ -198,7 +297,9 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
         skor: ratingScore,
         komentar: ratingComment,
       });
-      setFeedback(`Terima kasih! Ulasan ${ratingScore}/5 untuk pesanan ${orderId} tersimpan.`);
+      setFeedback(
+        `Terima kasih! Ulasan ${ratingScore}/5 untuk pesanan ${orderId} tersimpan.`
+      );
       setRatingTargetId(null);
       setRatingComment('');
       setRatingScore(5);
@@ -217,7 +318,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
       <div className="space-y-1">
         <h2 className="font-display text-xl text-[#2C2623]">Pesanan Saya</h2>
         <p className="text-xs text-[#615751]">
-          Pantau pembayaran simulasi, status escrow, nomor resi pengiriman, konfirmasi terima barang, atau ajukan sengketa.
+          Pantau pembayaran simulasi, status escrow, resi pengiriman, konfirmasi barang sesuai, atau ajukan pengembalian dengan bukti foto.
         </p>
       </div>
 
@@ -255,7 +356,22 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
             const canConfirmOrDispute =
               order.status_pesanan === 'dikirim' ||
               order.status_pesanan === 'diterima';
+            const canInputReturnResi =
+              order.status_pesanan === 'sengketa' &&
+              dispute?.status_sengketa === 'menunggu_retur';
             const canRate = order.status_pesanan === 'selesai' && !rating;
+
+            const sentAtMs =
+              shipment?.dikirim_pada &&
+              typeof shipment.dikirim_pada.toMillis === 'function'
+                ? shipment.dikirim_pada.toMillis()
+                : 0;
+            const deadlineMs = sentAtMs
+              ? sentAtMs + AUTO_COMPLETE_HOURS * 3600 * 1000
+              : 0;
+            const remainingHours = deadlineMs
+              ? Math.max(0, Math.ceil((deadlineMs - Date.now()) / (3600 * 1000)))
+              : 0;
 
             return (
               <li key={order.id} className="bg-[#F5F0E6]">
@@ -312,22 +428,52 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                     </button>
                   </div>
 
+                  {/* Info Batas Konfirmasi 48 Jam */}
+                  {canConfirmOrDispute && sentAtMs > 0 && (
+                    <div className="border border-[#E2D8C8] bg-[#FAF6EE] px-3 py-2 text-[11px] text-[#615751] flex items-center gap-2">
+                      <Clock className="w-3.5 h-3.5 text-[#8B1E24] shrink-0" />
+                      <span>
+                        {remainingHours > 0
+                          ? `Batas konfirmasi 48 jam: sekitar ${remainingHours} jam lagi sebelum dana dapat diklaim otomatis oleh penjual.`
+                          : 'Batas waktu 48 jam setelah pengiriman telah lewat. Segera konfirmasi atau ajukan pengembalian dengan bukti foto.'}
+                      </span>
+                    </div>
+                  )}
+
                   {/* Aksi Utama Berdasarkan Status */}
-                  {(canPay || canConfirmOrDispute || canRate) && (
+                  {(canPay ||
+                    canConfirmOrDispute ||
+                    canInputReturnResi ||
+                    canRate) && (
                     <div className="flex flex-wrap items-center gap-2 pt-1">
                       {canPay && (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => {
-                            setErrorMsg(null);
-                            setPayTarget(item);
-                          }}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
-                        >
-                          <CreditCard className="w-3.5 h-3.5" />
-                          <span>Bayar Simulasi Sekarang</span>
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setErrorMsg(null);
+                              setPayTarget(item);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+                          >
+                            <CreditCard className="w-3.5 h-3.5" />
+                            <span>Bayar Simulasi Sekarang</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => {
+                              setErrorMsg(null);
+                              setCancelReason('');
+                              setCancelTarget(item);
+                            }}
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] bg-[#FAF6EE] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-60 transition-colors cursor-pointer"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Batalkan Pesanan</span>
+                          </button>
+                        </>
                       )}
 
                       {canConfirmOrDispute && (
@@ -342,7 +488,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#2C2623] text-[#F5F0E6] hover:bg-[#8B1E24] disabled:opacity-60 transition-colors cursor-pointer"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Pesanan Diterima &amp; Selesaikan</span>
+                            <span>Barang Sesuai &amp; Selesaikan</span>
                           </button>
                           <button
                             type="button"
@@ -356,9 +502,26 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                             className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] bg-[#FAF6EE] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-60 transition-colors cursor-pointer"
                           >
                             <AlertTriangle className="w-3.5 h-3.5" />
-                            <span>Ajukan Sengketa</span>
+                            <span>Ajukan Pengembalian / Sengketa</span>
                           </button>
                         </>
+                      )}
+
+                      {canInputReturnResi && returnTargetId !== order.id && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => {
+                            setErrorMsg(null);
+                            setReturnCourier('JNE');
+                            setReturnResi('');
+                            setReturnTargetId(order.id);
+                          }}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" />
+                          <span>Input Resi Pengembalian Barang</span>
+                        </button>
                       )}
 
                       {canRate && ratingTargetId !== order.id && (
@@ -378,6 +541,78 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                         </button>
                       )}
                     </div>
+                  )}
+
+                  {/* Form Input Resi Pengembalian Barang (Retur) */}
+                  {canInputReturnResi && returnTargetId === order.id && (
+                    <form
+                      onSubmit={(e) => handleSubmitReturnTracking(e, order.id)}
+                      className="border border-[#8B1E24]/50 bg-[#FAF6EE] p-4 space-y-3"
+                    >
+                      <p className="text-xs font-semibold text-[#8B1E24]">
+                        Kirim Barang Retur untuk Pesanan {order.id}
+                      </p>
+                      <p className="text-[11px] text-[#615751]">
+                        Admin telah menyetujui pengembalian fisik. Dana refund baru dicairkan kembali setelah barang diterima oleh penjual.
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={`ret-kurir-${order.id}`}
+                            className="block text-xs font-medium text-[#2C2623]"
+                          >
+                            Kurir Retur
+                          </label>
+                          <input
+                            id={`ret-kurir-${order.id}`}
+                            type="text"
+                            required
+                            minLength={2}
+                            maxLength={60}
+                            value={returnCourier}
+                            onChange={(e) => setReturnCourier(e.target.value)}
+                            placeholder="Contoh: JNE / J&T"
+                            className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            htmlFor={`ret-resi-${order.id}`}
+                            className="block text-xs font-medium text-[#2C2623]"
+                          >
+                            Nomor Resi Retur
+                          </label>
+                          <input
+                            id={`ret-resi-${order.id}`}
+                            type="text"
+                            required
+                            minLength={3}
+                            maxLength={80}
+                            value={returnResi}
+                            onChange={(e) => setReturnResi(e.target.value)}
+                            placeholder="Contoh: RET987654321"
+                            className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="submit"
+                          disabled={isBusy}
+                          className="px-4 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 cursor-pointer"
+                        >
+                          {isBusy ? 'Menyimpan...' : 'Kirim Resi Retur'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => setReturnTargetId(null)}
+                          className="px-3 py-2 text-xs font-medium border border-[#E2D8C8] text-[#2C2623] cursor-pointer"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    </form>
                   )}
 
                   {/* Form Ulasan Inline */}
@@ -448,9 +683,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                           <p className="font-semibold text-[#8B1E24]">
                             Total: {formatRupiah(item.totalTagihan)}
                           </p>
-                          <p>
-                            Metode: {order.metode_pembayaran || 'QRIS'}
-                          </p>
+                          <p>Metode: {order.metode_pembayaran || 'QRIS'}</p>
                           <p>
                             Status Dana Escrow:{' '}
                             <span className="font-medium">
@@ -468,7 +701,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                           <p>Penerima: {order.nama_penerima || '-'}</p>
                           <p>Alamat: {order.alamat_pengiriman || '-'}</p>
                           {shipment ? (
-                            <div className="pt-1 border-t border-[#E2D8C8]/70 space-y-0.5">
+                            <div className="pt-1 border-t border-[#E2D8C8]/70 space-y-1">
                               <p className="inline-flex items-center gap-1 font-medium text-[#2C2623]">
                                 <Truck className="w-3.5 h-3.5 text-[#8B1E24]" />
                                 <span>
@@ -481,35 +714,51 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                               <p className="text-[#615751]">
                                 Status Pengiriman: {shipment.status_kirim}
                               </p>
+                              {shipment.foto_sebelum_kirim &&
+                                shipment.foto_sebelum_kirim.filter((s) =>
+                                  isSafeImageSrc(s)
+                                ).length > 0 && (
+                                  <div className="space-y-1 pt-1">
+                                    <p className="text-[11px] text-[#615751]">
+                                      Foto Paket Sebelum Dikirim (Penjual):
+                                    </p>
+                                    <div className="flex flex-wrap gap-2">
+                                      {shipment.foto_sebelum_kirim
+                                        .filter((s) => isSafeImageSrc(s))
+                                        .map((src, idx) => (
+                                          <img
+                                            key={`${order.id}_pre_${idx}`}
+                                            src={src}
+                                            alt={`Kondisi sebelum kirim ${idx + 1}`}
+                                            className="w-12 h-12 object-cover border border-[#E2D8C8]"
+                                          />
+                                        ))}
+                                    </div>
+                                  </div>
+                                )}
                             </div>
                           ) : PAID_OR_LATER.has(order.status_pesanan) ? (
                             <p className="text-[#615751]">
-                              Menunggu penjual menginput nomor resi pengiriman.
+                              Menunggu penjual menginput nomor resi &amp; foto paket.
                             </p>
                           ) : null}
                         </div>
                       </div>
 
                       {dispute && (
-                        <div className="border border-[#8B1E24]/40 bg-[#FAF6EE] p-3 space-y-1.5">
-                          <p className="font-semibold text-[#8B1E24]">
-                            Informasi Sengketa
-                          </p>
+                        <div className="border border-[#8B1E24]/40 bg-[#FAF6EE] p-3 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-semibold text-[#8B1E24]">
+                              Informasi Pengembalian / Sengketa
+                            </p>
+                            <span className="px-2 py-0.5 border border-[#8B1E24]/40 bg-[#F5F0E6] text-[11px] text-[#2C2623]">
+                              {formatDisputeStageLabel(dispute.status_sengketa)}
+                            </span>
+                          </div>
                           <p>Alasan Anda: {dispute.alasan}</p>
-                          {dispute.keputusan_admin ? (
-                            <p>
-                              Keputusan Admin:{' '}
-                              <span className="font-medium">
-                                {dispute.keputusan_admin}
-                              </span>
-                            </p>
-                          ) : (
-                            <p className="text-[#615751]">
-                              Menunggu peninjauan Admin. Dana tetap ditahan aman di escrow.
-                            </p>
-                          )}
-                          {dispute.foto_bukti.filter((s) => isSafeImageSrc(s)).length > 0 && (
-                            <div className="flex flex-wrap gap-2 pt-1">
+                          {dispute.foto_bukti.filter((s) => isSafeImageSrc(s))
+                            .length > 0 && (
+                            <div className="flex flex-wrap gap-2">
                               {dispute.foto_bukti
                                 .filter((s) => isSafeImageSrc(s))
                                 .map((src, idx) => (
@@ -521,6 +770,50 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                                   />
                                 ))}
                             </div>
+                          )}
+                          {dispute.tanggapan_penjual && (
+                            <div className="border-t border-[#E2D8C8] pt-2 space-y-1">
+                              <p className="font-medium text-[#2C2623]">
+                                Tanggapan Penjual: {dispute.tanggapan_penjual}
+                              </p>
+                              {dispute.foto_pembelaan &&
+                                dispute.foto_pembelaan.filter((s) =>
+                                  isSafeImageSrc(s)
+                                ).length > 0 && (
+                                  <div className="flex flex-wrap gap-2">
+                                    {dispute.foto_pembelaan
+                                      .filter((s) => isSafeImageSrc(s))
+                                      .map((src, idx) => (
+                                        <img
+                                          key={`${order.id}_def_${idx}`}
+                                          src={src}
+                                          alt={`Bukti pembelaan ${idx + 1}`}
+                                          className="w-14 h-14 object-cover border border-[#E2D8C8]"
+                                        />
+                                      ))}
+                                  </div>
+                                )}
+                            </div>
+                          )}
+                          {dispute.kurir_retur && dispute.resi_retur && (
+                            <p className="text-[#2C2623] border-t border-[#E2D8C8] pt-2">
+                              Resi Retur Anda: {dispute.kurir_retur} ·{' '}
+                              <span className="font-medium tabular-nums">
+                                {dispute.resi_retur}
+                              </span>
+                            </p>
+                          )}
+                          {dispute.keputusan_admin ? (
+                            <p className="border-t border-[#E2D8C8] pt-2">
+                              Keputusan Admin:{' '}
+                              <span className="font-medium">
+                                {dispute.keputusan_admin}
+                              </span>
+                            </p>
+                          ) : (
+                            <p className="text-[#615751]">
+                              Menunggu peninjauan Admin. Dana tetap ditahan aman di escrow.
+                            </p>
                           )}
                         </div>
                       )}
@@ -595,7 +888,10 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
             </div>
 
             <p className="text-xs text-[#615751] leading-relaxed">
-              Ini adalah pembayaran simulasi akademik (tidak menggunakan uang asli). Dana akan dicatat ke dokumen <span className="font-medium text-[#2C2623]">escrow</span> dengan status <span className="font-medium text-[#2C2623]">ditahan</span> dan produk ditandai <span className="font-medium text-[#2C2623]">terjual</span>.
+              Ini adalah pembayaran simulasi akademik (tidak menggunakan uang asli). Dana akan dicatat ke dokumen{' '}
+              <span className="font-medium text-[#2C2623]">escrow</span> dengan status{' '}
+              <span className="font-medium text-[#2C2623]">ditahan</span> dan produk ditandai{' '}
+              <span className="font-medium text-[#2C2623]">terjual</span>.
             </p>
 
             <div className="flex items-center justify-end gap-3 border-t border-[#E2D8C8] pt-3">
@@ -622,7 +918,86 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
         </div>
       )}
 
-      {/* Modal Konfirmasi Pesanan Diterima */}
+      {/* Modal Pembatalan Pesanan oleh Pembeli */}
+      {cancelTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="buyer-cancel-dialog-title"
+          className="fixed inset-0 z-50 bg-[#2C2623]/60 flex items-center justify-center p-4"
+        >
+          <form
+            onSubmit={handleCancelOrder}
+            className="bg-[#FAF6EE] border border-[#E2D8C8] max-w-md w-full p-6 space-y-4 shadow-lg"
+          >
+            <div className="flex items-start justify-between gap-4 border-b border-[#E2D8C8] pb-3">
+              <div className="flex items-center gap-2">
+                <XCircle className="w-5 h-5 text-[#8B1E24]" />
+                <h3
+                  id="buyer-cancel-dialog-title"
+                  className="font-display text-xl text-[#2C2623]"
+                >
+                  Batalkan Pesanan
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={busyOrderId === cancelTarget.order.id}
+                onClick={() => setCancelTarget(null)}
+                aria-label="Tutup dialog"
+                className="text-[#615751] hover:text-[#2C2623] cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <p className="text-xs sm:text-sm text-[#2C2623] leading-relaxed">
+              Pesanan <span className="font-semibold">{cancelTarget.order.id}</span> untuk produk{' '}
+              <span className="font-medium">{cancelTarget.productTitle}</span> akan dibatalkan dan produk langsung tersedia kembali di katalog.
+            </p>
+
+            <div className="space-y-1.5">
+              <label
+                htmlFor="buyer-cancel-reason"
+                className="block text-xs font-medium text-[#2C2623]"
+              >
+                Alasan Pembatalan (opsional)
+              </label>
+              <input
+                id="buyer-cancel-reason"
+                type="text"
+                maxLength={200}
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="Contoh: Ingin ganti alamat atau ukuran lain"
+                className="w-full px-3 py-2 text-xs sm:text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-3 border-t border-[#E2D8C8] pt-3">
+              <button
+                type="button"
+                disabled={busyOrderId === cancelTarget.order.id}
+                onClick={() => setCancelTarget(null)}
+                className="px-4 py-2 text-xs font-medium border border-[#E2D8C8] text-[#2C2623] cursor-pointer"
+              >
+                Kembali
+              </button>
+              <button
+                type="submit"
+                disabled={busyOrderId === cancelTarget.order.id}
+                className="px-4 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 cursor-pointer"
+              >
+                {busyOrderId === cancelTarget.order.id
+                  ? 'Membatalkan...'
+                  : 'Ya, Batalkan Pesanan'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal Konfirmasi Barang Sesuai */}
       {confirmTarget && (
         <div
           role="dialog"
@@ -638,7 +1013,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                   id="buyer-confirm-dialog-title"
                   className="font-display text-xl text-[#2C2623]"
                 >
-                  Konfirmasi Pesanan Diterima
+                  Konfirmasi Barang Sesuai
                 </h3>
               </div>
               <button
@@ -653,11 +1028,12 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
             </div>
 
             <p className="text-sm text-[#2C2623] leading-relaxed">
-              Pastikan barang <span className="font-medium">{confirmTarget.productTitle}</span> sudah Anda terima sesuai deskripsi dan ukuran. Setelah dikonfirmasi, pesanan berstatus <span className="font-medium">selesai</span> dan dana escrow sebesar{' '}
+              Pastikan barang <span className="font-medium">{confirmTarget.productTitle}</span> sudah Anda terima sesuai deskripsi dan ukuran. Setelah dikonfirmasi, pesanan berstatus{' '}
+              <span className="font-medium">selesai</span> dan dana escrow sebesar{' '}
               <span className="font-semibold text-[#8B1E24] tabular-nums">
                 {formatRupiah(confirmTarget.totalTagihan)}
               </span>{' '}
-              akan dicairkan ke penjual (dipotong komisi 10%).
+              akan dicairkan otomatis ke penjual (dipotong komisi 10%).
             </p>
 
             <div className="flex items-center justify-end gap-3 border-t border-[#E2D8C8] pt-3">
@@ -677,14 +1053,14 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
               >
                 {busyOrderId === confirmTarget.order.id
                   ? 'Menyelesaikan...'
-                  : 'Ya, Barang Sudah Diterima'}
+                  : 'Ya, Barang Sesuai'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* Modal Ajukan Sengketa */}
+      {/* Modal Ajukan Pengembalian / Sengketa */}
       {disputeTarget && (
         <div
           role="dialog"
@@ -703,7 +1079,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                   id="buyer-dispute-dialog-title"
                   className="font-display text-xl text-[#2C2623]"
                 >
-                  Ajukan Sengketa Pesanan
+                  Ajukan Pengembalian / Sengketa
                 </h3>
               </div>
               <button
@@ -717,11 +1093,14 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
               </button>
             </div>
 
-            <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-3 text-xs text-[#615751]">
+            <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-3 text-xs text-[#615751] space-y-1">
               <p className="font-medium text-[#2C2623]">
                 {disputeTarget.productTitle}
               </p>
               <p className="tabular-nums">ID: {disputeTarget.order.id}</p>
+              <p className="text-[11px]">
+                Untuk mencegah klaim sepihak, pengajuan wajib disertai minimal 1 foto bukti nyata. Penjual juga dapat memberi bukti pembanding sebelum Admin memutuskan (termasuk syarat retur barang fisik sebelum refund).
+              </p>
             </div>
 
             <div className="space-y-1.5">
@@ -729,7 +1108,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                 htmlFor="buyer-dispute-reason"
                 className="block text-xs font-medium text-[#2C2623]"
               >
-                Alasan Sengketa (minimal 5 karakter)
+                Alasan Ketidaksesuaian (minimal 5 karakter)
               </label>
               <textarea
                 id="buyer-dispute-reason"
@@ -739,14 +1118,14 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                 rows={3}
                 value={disputeReason}
                 onChange={(e) => setDisputeReason(e.target.value)}
-                placeholder="Jelaskan ketidaksesuaian barang, cacat, atau kendala pengiriman."
+                placeholder="Jelaskan bagian yang cacat, ukuran meleset, atau tidak sesuai deskripsi."
                 className="w-full px-3 py-2 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
               />
             </div>
 
             <div className="space-y-2">
               <p className="text-xs font-medium text-[#2C2623]">
-                Foto Bukti (opsional, maksimal {MAX_PHOTO_COUNT} foto JPG/PNG)
+                Foto Bukti Nyata <span className="text-[#8B1E24]">(wajib 1–{MAX_PHOTO_COUNT} foto JPG/PNG)</span>
               </p>
               <label className="inline-flex items-center gap-2 px-3 py-2 text-xs font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] transition-colors cursor-pointer">
                 <Upload className="w-3.5 h-3.5" />
@@ -762,6 +1141,12 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                   className="hidden"
                 />
               </label>
+
+              {disputePhotos.length === 0 && (
+                <p className="text-[11px] text-[#8B1E24]">
+                  Belum ada foto bukti diunggah (minimal 1 foto wajib dilampirkan).
+                </p>
+              )}
 
               {disputePhotos.length > 0 && (
                 <div className="grid grid-cols-3 sm:grid-cols-5 gap-2 pt-1">
@@ -805,13 +1190,15 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
               <button
                 type="submit"
                 disabled={
-                  busyOrderId === disputeTarget.order.id || uploadingPhoto
+                  busyOrderId === disputeTarget.order.id ||
+                  uploadingPhoto ||
+                  disputePhotos.length < 1
                 }
                 className="px-4 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 cursor-pointer"
               >
                 {busyOrderId === disputeTarget.order.id
                   ? 'Mengajukan...'
-                  : 'Kirim Sengketa'}
+                  : 'Kirim Pengembalian / Sengketa'}
               </button>
             </div>
           </form>
