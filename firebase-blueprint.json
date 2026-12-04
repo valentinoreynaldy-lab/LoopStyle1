@@ -115,6 +115,13 @@
           "type": "string",
           "format": "date-time",
           "description": "Batas akhir waktu reservasi 15 menit"
+        },
+        "id_order": {
+          "type": "string",
+          "description": "ID pesanan yang menandai produk terjual",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
         }
       },
       "required": [

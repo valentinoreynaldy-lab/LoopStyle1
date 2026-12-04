@@ -70,7 +70,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'id', 'id_penjual', 'judul', 'deskripsi', 'harga', 'kondisi', 'kategori', 'foto', 'status_produk',
-          'catatan_kurator', 'alasan_tolak', 'id_pereservasi', 'reservasi_hingga'
+          'catatan_kurator', 'alasan_tolak', 'id_pereservasi', 'reservasi_hingga', 'id_order'
         ]) &&
         isValidId(data.id) &&
         isValidId(data.id_penjual) &&
@@ -89,7 +89,8 @@ service cloud.firestore {
         (!('catatan_kurator' in data) || (data.catatan_kurator is string && data.catatan_kurator.size() <= 400)) &&
         (!('alasan_tolak' in data) || (data.alasan_tolak is string && data.alasan_tolak.size() <= 400)) &&
         (!('id_pereservasi' in data) || (data.id_pereservasi is string && data.id_pereservasi.size() <= 128)) &&
-        (!('reservasi_hingga' in data) || data.reservasi_hingga == null || data.reservasi_hingga is timestamp);
+        (!('reservasi_hingga' in data) || data.reservasi_hingga == null || data.reservasi_hingga is timestamp) &&
+        (!('id_order' in data) || isValidId(data.id_order));
     }
 
     function isValidMeasurement(data) {
@@ -157,6 +158,11 @@ service cloud.firestore {
         isValidId(data.id_order) &&
         data.alasan is string && data.alasan.size() >= 5 && data.alasan.size() <= 500 &&
         data.foto_bukti is list && data.foto_bukti.size() <= 5 &&
+        (!(data.foto_bukti.size() > 0) || (data.foto_bukti[0] is string && data.foto_bukti[0].size() >= 1 && data.foto_bukti[0].size() <= 350000)) &&
+        (!(data.foto_bukti.size() > 1) || (data.foto_bukti[1] is string && data.foto_bukti[1].size() >= 1 && data.foto_bukti[1].size() <= 350000)) &&
+        (!(data.foto_bukti.size() > 2) || (data.foto_bukti[2] is string && data.foto_bukti[2].size() >= 1 && data.foto_bukti[2].size() <= 350000)) &&
+        (!(data.foto_bukti.size() > 3) || (data.foto_bukti[3] is string && data.foto_bukti[3].size() >= 1 && data.foto_bukti[3].size() <= 350000)) &&
+        (!(data.foto_bukti.size() > 4) || (data.foto_bukti[4] is string && data.foto_bukti[4].size() >= 1 && data.foto_bukti[4].size() <= 350000)) &&
         data.keputusan_admin is string && data.keputusan_admin.size() <= 300;
     }
 
@@ -175,7 +181,7 @@ service cloud.firestore {
         isValidId(data.id_order) &&
         isValidId(data.pemberi) &&
         isValidId(data.penerima) &&
-        data.skor is number && data.skor >= 1 && data.skor <= 5 &&
+        data.skor in [1, 2, 3, 4, 5] &&
         data.komentar is string && data.komentar.size() <= 500;
     }
 
@@ -252,6 +258,7 @@ service cloud.firestore {
       allow get: if isValidId(productId) && (
         existing().status_produk == 'aktif' ||
         (isSignedIn() && existing().status_produk == 'direservasi') ||
+        (isSignedIn() && existing().id_pereservasi == request.auth.uid) ||
         (isSignedIn() && existing().id_penjual == request.auth.uid) ||
         isAdmin()
       );
@@ -343,6 +350,33 @@ service cloud.firestore {
           incoming().id_penjual == existing().id_penjual &&
           incoming().harga == existing().harga &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status_produk', 'id_pereservasi', 'reservasi_hingga'])
+        ) ||
+        // Pembeli menyelesaikan pembayaran simulasi secara atomik -> produk terjual & terhubung ke order dibayar
+        (
+          existing().id_penjual != request.auth.uid &&
+          (
+            (existing().status_produk == 'direservasi' && existing().id_pereservasi == request.auth.uid) ||
+            existing().status_produk == 'aktif' ||
+            (
+              existing().status_produk == 'direservasi' &&
+              existing().reservasi_hingga is timestamp &&
+              existing().reservasi_hingga < request.time
+            )
+          ) &&
+          incoming().status_produk == 'terjual' &&
+          incoming().id_pereservasi == request.auth.uid &&
+          incoming().reservasi_hingga == null &&
+          'id_order' in incoming() &&
+          isValidId(incoming().id_order) &&
+          exists(/databases/$(database)/documents/orders/$(incoming().id_order)) &&
+          get(/databases/$(database)/documents/orders/$(incoming().id_order)).data.id_pembeli == request.auth.uid &&
+          get(/databases/$(database)/documents/orders/$(incoming().id_order)).data.id_produk == productId &&
+          get(/databases/$(database)/documents/orders/$(incoming().id_order)).data.status_pesanan == 'menunggu_bayar' &&
+          getAfter(/databases/$(database)/documents/orders/$(incoming().id_order)).data.status_pesanan == 'dibayar' &&
+          incoming().id == existing().id &&
+          incoming().id_penjual == existing().id_penjual &&
+          incoming().harga == existing().harga &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status_produk', 'id_pereservasi', 'reservasi_hingga', 'id_order'])
         )
       );
       allow delete: if isValidId(productId) && (
@@ -440,48 +474,77 @@ service cloud.firestore {
           getAfter(/databases/$(database)/documents/products/$(incoming().id_produk)).data.id_pereservasi == request.auth.uid
         )
       );
-      allow update: if isValidId(orderId) && isSignedIn() && isValidOrder(incoming()) && (
+      allow update: if isValidId(orderId) && isSignedIn() && isValidOrder(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().id_pembeli == existing().id_pembeli &&
+        incoming().id_penjual == existing().id_penjual &&
+        incoming().id_produk == existing().id_produk &&
+        incoming().harga == existing().harga &&
+        incoming().ongkir == existing().ongkir &&
+        incoming().komisi == existing().komisi &&
+        incoming().waktu_dibuat == existing().waktu_dibuat &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status_pesanan']) && (
+        // 1. Admin: membatalkan pesanan menunggu_bayar atau menyelesaikan sengketa
         (
           isAdmin() &&
           (
             (
               existing().status_pesanan == 'menunggu_bayar' &&
-              incoming().status_pesanan == 'dibatalkan' &&
-              incoming().id == existing().id &&
-              incoming().id_pembeli == existing().id_pembeli &&
-              incoming().id_penjual == existing().id_penjual &&
-              incoming().id_produk == existing().id_produk &&
-              incoming().harga == existing().harga &&
-              incoming().ongkir == existing().ongkir &&
-              incoming().komisi == existing().komisi &&
-              incoming().waktu_dibuat == existing().waktu_dibuat &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status_pesanan'])
+              incoming().status_pesanan == 'dibatalkan'
             ) ||
             (
-              incoming().status_pesanan != 'dibatalkan' &&
-              existing().status_pesanan != 'selesai' &&
-              existing().status_pesanan != 'refund' &&
-              existing().status_pesanan != 'dibatalkan' &&
-              incoming().id == existing().id &&
-              incoming().id_pembeli == existing().id_pembeli &&
-              incoming().id_penjual == existing().id_penjual &&
-              incoming().id_produk == existing().id_produk &&
-              incoming().waktu_dibuat == existing().waktu_dibuat
+              existing().status_pesanan == 'sengketa' &&
+              incoming().status_pesanan == 'selesai' &&
+              exists(/databases/$(database)/documents/disputes/$(orderId)) &&
+              exists(/databases/$(database)/documents/escrow/$(orderId)) &&
+              getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'dicairkan' &&
+              getAfter(/databases/$(database)/documents/disputes/$(orderId)).data.keputusan_admin.size() >= 3
+            ) ||
+            (
+              existing().status_pesanan == 'sengketa' &&
+              incoming().status_pesanan == 'refund' &&
+              exists(/databases/$(database)/documents/disputes/$(orderId)) &&
+              exists(/databases/$(database)/documents/escrow/$(orderId)) &&
+              getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'dikembalikan' &&
+              getAfter(/databases/$(database)/documents/disputes/$(orderId)).data.keputusan_admin.size() >= 3
             )
           )
         ) ||
+        // 2. Pembeli: bayar simulasi, konfirmasi terima, atau ajukan sengketa
         (
-          existing().status_pesanan != 'selesai' &&
-          existing().status_pesanan != 'refund' &&
-          existing().status_pesanan != 'dibatalkan' &&
-          incoming().status_pesanan != 'dibatalkan' &&
-          incoming().id == existing().id &&
-          incoming().id_pembeli == existing().id_pembeli &&
-          incoming().id_penjual == existing().id_penjual &&
-          incoming().id_produk == existing().id_produk &&
-          incoming().waktu_dibuat == existing().waktu_dibuat &&
-          (existing().id_pembeli == request.auth.uid || existing().id_penjual == request.auth.uid) &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['status_pesanan'])
+          existing().id_pembeli == request.auth.uid &&
+          (
+            (
+              existing().status_pesanan == 'menunggu_bayar' &&
+              incoming().status_pesanan == 'dibayar' &&
+              getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.id_order == orderId &&
+              getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'ditahan' &&
+              getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.jumlah == existing().harga + existing().ongkir &&
+              getAfter(/databases/$(database)/documents/products/$(existing().id_produk)).data.status_produk == 'terjual'
+            ) ||
+            (
+              existing().status_pesanan in ['dikirim', 'diterima'] &&
+              incoming().status_pesanan == 'selesai' &&
+              exists(/databases/$(database)/documents/escrow/$(orderId)) &&
+              get(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'ditahan' &&
+              getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'dicairkan'
+            ) ||
+            (
+              existing().status_pesanan in ['dikirim', 'diterima'] &&
+              incoming().status_pesanan == 'sengketa' &&
+              existsAfter(/databases/$(database)/documents/disputes/$(orderId)) &&
+              getAfter(/databases/$(database)/documents/disputes/$(orderId)).data.id_order == orderId
+            )
+          )
+        ) ||
+        // 3. Penjual: input resi dan ubah status menjadi dikirim
+        (
+          existing().id_penjual == request.auth.uid &&
+          existing().status_pesanan == 'dibayar' &&
+          incoming().status_pesanan == 'dikirim' &&
+          existsAfter(/databases/$(database)/documents/shipments/$(orderId)) &&
+          getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.id_order == orderId &&
+          getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.nomor_resi.size() >= 3
         )
       );
       allow delete: if isValidId(orderId) && isAdmin();
@@ -491,11 +554,63 @@ service cloud.firestore {
     match /escrow/{escrowId} {
       allow get: if isValidId(escrowId) && isSignedIn() && (
         isAdmin() ||
-        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid ||
-        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid
+        (
+          resource == null &&
+          exists(/databases/$(database)/documents/orders/$(escrowId)) &&
+          (
+            get(/databases/$(database)/documents/orders/$(escrowId)).data.id_pembeli == request.auth.uid ||
+            get(/databases/$(database)/documents/orders/$(escrowId)).data.id_penjual == request.auth.uid
+          )
+        ) ||
+        (
+          resource != null &&
+          exists(/databases/$(database)/documents/orders/$(existing().id_order)) &&
+          (
+            get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid ||
+            get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid
+          )
+        )
       );
       allow list: if isAdmin();
-      allow create, update: if isValidId(escrowId) && isAdmin() && isValidEscrow(incoming());
+      allow create: if isValidId(escrowId) && isSignedIn() && isValidEscrow(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().id_order == escrowId &&
+          exists(/databases/$(database)/documents/orders/$(escrowId)) &&
+          get(/databases/$(database)/documents/orders/$(escrowId)).data.id_pembeli == request.auth.uid &&
+          get(/databases/$(database)/documents/orders/$(escrowId)).data.status_pesanan == 'menunggu_bayar' &&
+          incoming().status_dana == 'ditahan' &&
+          incoming().jumlah == get(/databases/$(database)/documents/orders/$(escrowId)).data.harga + get(/databases/$(database)/documents/orders/$(escrowId)).data.ongkir &&
+          getAfter(/databases/$(database)/documents/orders/$(escrowId)).data.status_pesanan == 'dibayar'
+        )
+      );
+      allow update: if isValidId(escrowId) && isSignedIn() && isValidEscrow(incoming()) &&
+        incoming().id_order == existing().id_order &&
+        incoming().jumlah == existing().jumlah &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status_dana']) &&
+        existing().status_dana == 'ditahan' &&
+        exists(/databases/$(database)/documents/orders/$(existing().id_order)) && (
+        (
+          isAdmin() &&
+          get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'sengketa' &&
+          (
+            (
+              incoming().status_dana == 'dicairkan' &&
+              getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
+            ) ||
+            (
+              incoming().status_dana == 'dikembalikan' &&
+              getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'refund'
+            )
+          )
+        ) ||
+        (
+          get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid &&
+          get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan in ['dikirim', 'diterima'] &&
+          incoming().status_dana == 'dicairkan' &&
+          getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
+        )
+      );
       allow delete: if isValidId(escrowId) && isAdmin();
     }
 
@@ -503,13 +618,58 @@ service cloud.firestore {
     match /shipments/{shipmentId} {
       allow get: if isValidId(shipmentId) && isSignedIn() && (
         isAdmin() ||
-        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid ||
-        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid
+        (
+          resource == null &&
+          exists(/databases/$(database)/documents/orders/$(shipmentId)) &&
+          (
+            get(/databases/$(database)/documents/orders/$(shipmentId)).data.id_pembeli == request.auth.uid ||
+            get(/databases/$(database)/documents/orders/$(shipmentId)).data.id_penjual == request.auth.uid
+          )
+        ) ||
+        (
+          resource != null &&
+          exists(/databases/$(database)/documents/orders/$(existing().id_order)) &&
+          (
+            get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid ||
+            get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid
+          )
+        )
       );
       allow list: if isAdmin();
-      allow create, update: if isValidId(shipmentId) && isSignedIn() && isValidShipment(incoming()) && (
+      allow create: if isValidId(shipmentId) && isSignedIn() && isValidShipment(incoming()) && (
         isAdmin() ||
-        get(/databases/$(database)/documents/orders/$(incoming().id_order)).data.id_penjual == request.auth.uid
+        (
+          incoming().id_order == shipmentId &&
+          exists(/databases/$(database)/documents/orders/$(shipmentId)) &&
+          get(/databases/$(database)/documents/orders/$(shipmentId)).data.id_penjual == request.auth.uid &&
+          get(/databases/$(database)/documents/orders/$(shipmentId)).data.status_pesanan == 'dibayar' &&
+          incoming().nomor_resi.size() >= 3 &&
+          incoming().status_kirim == 'dikirim' &&
+          getAfter(/databases/$(database)/documents/orders/$(shipmentId)).data.status_pesanan == 'dikirim'
+        )
+      );
+      allow update: if isValidId(shipmentId) && isSignedIn() && isValidShipment(incoming()) && (
+        isAdmin() ||
+        (
+          incoming().id_order == existing().id_order &&
+          exists(/databases/$(database)/documents/orders/$(existing().id_order)) &&
+          (
+            (
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid &&
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'dikirim' &&
+              incoming().nomor_resi.size() >= 3
+            ) ||
+            (
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid &&
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan in ['dikirim', 'diterima'] &&
+              incoming().kurir == existing().kurir &&
+              incoming().nomor_resi == existing().nomor_resi &&
+              incoming().status_kirim == 'diterima' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status_kirim']) &&
+              getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
+            )
+          )
+        )
       );
       allow delete: if isValidId(shipmentId) && isAdmin();
     }
@@ -518,18 +678,42 @@ service cloud.firestore {
     match /disputes/{disputeId} {
       allow get: if isValidId(disputeId) && isSignedIn() && (
         isAdmin() ||
-        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid ||
-        get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid
+        (
+          resource == null &&
+          exists(/databases/$(database)/documents/orders/$(disputeId)) &&
+          (
+            get(/databases/$(database)/documents/orders/$(disputeId)).data.id_pembeli == request.auth.uid ||
+            get(/databases/$(database)/documents/orders/$(disputeId)).data.id_penjual == request.auth.uid
+          )
+        ) ||
+        (
+          resource != null &&
+          exists(/databases/$(database)/documents/orders/$(existing().id_order)) &&
+          (
+            get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid ||
+            get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid
+          )
+        )
       );
       allow list: if isAdmin();
       allow create: if isValidId(disputeId) && isSignedIn() && isValidDispute(incoming()) && (
         isAdmin() ||
         (
-          get(/databases/$(database)/documents/orders/$(incoming().id_order)).data.id_pembeli == request.auth.uid &&
-          incoming().keputusan_admin == ''
+          incoming().id_order == disputeId &&
+          exists(/databases/$(database)/documents/orders/$(disputeId)) &&
+          get(/databases/$(database)/documents/orders/$(disputeId)).data.id_pembeli == request.auth.uid &&
+          get(/databases/$(database)/documents/orders/$(disputeId)).data.status_pesanan in ['dikirim', 'diterima'] &&
+          incoming().keputusan_admin == '' &&
+          getAfter(/databases/$(database)/documents/orders/$(disputeId)).data.status_pesanan == 'sengketa'
         )
       );
-      allow update, delete: if isValidId(disputeId) && isAdmin();
+      allow update: if isValidId(disputeId) && isAdmin() && isValidDispute(incoming()) &&
+        incoming().id_order == existing().id_order &&
+        incoming().alasan == existing().alasan &&
+        incoming().foto_bukti == existing().foto_bukti &&
+        incoming().keputusan_admin.size() >= 3 &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['keputusan_admin']);
+      allow delete: if isValidId(disputeId) && isAdmin();
     }
 
     // 9. messages
@@ -554,8 +738,12 @@ service cloud.firestore {
       allow get: if isValidId(ratingId);
       allow list: if true;
       allow create: if isValidId(ratingId) && isSignedIn() && isValidRating(incoming()) &&
+        incoming().id_order == ratingId &&
         incoming().pemberi == request.auth.uid &&
-        exists(/databases/$(database)/documents/orders/$(incoming().id_order));
+        exists(/databases/$(database)/documents/orders/$(ratingId)) &&
+        get(/databases/$(database)/documents/orders/$(ratingId)).data.id_pembeli == request.auth.uid &&
+        get(/databases/$(database)/documents/orders/$(ratingId)).data.id_penjual == incoming().penerima &&
+        get(/databases/$(database)/documents/orders/$(ratingId)).data.status_pesanan == 'selesai';
       allow update, delete: if isValidId(ratingId) && isAdmin();
     }
 

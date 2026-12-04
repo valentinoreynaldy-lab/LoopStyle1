@@ -1,5 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, RefreshCw, XCircle } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  RefreshCw,
+  Star,
+  Truck,
+  XCircle,
+} from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import {
   AdminEnrichedOrder,
@@ -8,10 +16,13 @@ import {
   cancelUnpaidOrderByAdmin,
   fetchAdminOrdersOverview,
   PAID_OR_LATER_ORDER_STATUSES,
+  resolveDisputeByAdmin,
 } from '../services/adminOrderService';
 import { formatRupiah } from '../services/catalogService';
 import { StatusPesanan } from '../types/database';
+import { isSafeImageSrc } from '../utils/sanitize';
 import { AdminCancelOrderModal } from './AdminCancelOrderModal';
+import { AdminDisputeModal } from './AdminDisputeModal';
 
 interface AdminOrdersPanelProps {
   onOrderCancelled?: () => void;
@@ -50,6 +61,12 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
   const [cancelling, setCancelling] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
   const [cancelFeedback, setCancelFeedback] = useState<string | null>(null);
+
+  const [disputeTarget, setDisputeTarget] = useState<AdminEnrichedOrder | null>(
+    null
+  );
+  const [resolvingDispute, setResolvingDispute] = useState(false);
+  const [disputeError, setDisputeError] = useState<string | null>(null);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -294,6 +311,20 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                           <span>Batalkan Pesanan</span>
                         </button>
                       )}
+
+                      {order.status_pesanan === 'sengketa' && item.dispute && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDisputeError(null);
+                            setDisputeTarget(item);
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors whitespace-nowrap shrink-0 self-start md:self-center cursor-pointer"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" />
+                          <span>Selesaikan Sengketa</span>
+                        </button>
+                      )}
                     </div>
 
                     {isExpanded && (
@@ -409,6 +440,81 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                             )}
                           </div>
                         </div>
+
+                        {(item.shipment || item.dispute || item.rating) && (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-[#E2D8C8] pt-3">
+                            {item.shipment && (
+                              <div className="space-y-1">
+                                <p className="inline-flex items-center gap-1.5 text-xs tracking-wider uppercase text-[#615751]">
+                                  <Truck className="w-3.5 h-3.5 text-[#8B1E24]" />
+                                  <span>Pengiriman</span>
+                                </p>
+                                <p className="text-[#2C2623]">
+                                  <span className="text-[#615751]">Kurir:</span>{' '}
+                                  {item.shipment.kurir} ·{' '}
+                                  <span className="font-medium tabular-nums">
+                                    Resi {item.shipment.nomor_resi}
+                                  </span>
+                                </p>
+                                <p className="text-[#2C2623]">
+                                  <span className="text-[#615751]">Status Kirim:</span>{' '}
+                                  {item.shipment.status_kirim}
+                                </p>
+                              </div>
+                            )}
+
+                            {item.rating && (
+                              <div className="space-y-1">
+                                <p className="inline-flex items-center gap-1.5 text-xs tracking-wider uppercase text-[#615751]">
+                                  <Star className="w-3.5 h-3.5 text-[#8B1E24]" />
+                                  <span>Ulasan Pembeli</span>
+                                </p>
+                                <p className="text-[#2C2623] font-medium">
+                                  Skor: {item.rating.skor} / 5
+                                </p>
+                                {item.rating.komentar && (
+                                  <p className="text-[#615751] italic">
+                                    &ldquo;{item.rating.komentar}&rdquo;
+                                  </p>
+                                )}
+                              </div>
+                            )}
+
+                            {item.dispute && (
+                              <div className="md:col-span-2 border border-[#8B1E24]/40 bg-[#F5F0E6] p-3.5 space-y-2">
+                                <p className="text-xs tracking-wider uppercase font-semibold text-[#8B1E24]">
+                                  Detail Sengketa
+                                </p>
+                                <p className="text-[#2C2623]">
+                                  <span className="text-[#615751]">Alasan Pembeli:</span>{' '}
+                                  {item.dispute.alasan}
+                                </p>
+                                {item.dispute.keputusan_admin && (
+                                  <p className="text-[#2C2623]">
+                                    <span className="text-[#615751]">Keputusan Admin:</span>{' '}
+                                    <span className="font-medium">
+                                      {item.dispute.keputusan_admin}
+                                    </span>
+                                  </p>
+                                )}
+                                {item.dispute.foto_bukti.filter((s) => isSafeImageSrc(s)).length > 0 && (
+                                  <div className="flex flex-wrap gap-2 pt-1">
+                                    {item.dispute.foto_bukti
+                                      .filter((s) => isSafeImageSrc(s))
+                                      .map((src, idx) => (
+                                        <img
+                                          key={`${order.id}_adm_bukti_${idx}`}
+                                          src={src}
+                                          alt={`Bukti sengketa ${idx + 1}`}
+                                          className="w-16 h-16 object-cover border border-[#E2D8C8]"
+                                        />
+                                      ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </li>
@@ -454,6 +560,46 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
             );
           } finally {
             setCancelling(false);
+          }
+        }}
+      />
+      <AdminDisputeModal
+        target={disputeTarget}
+        resolving={resolvingDispute}
+        errorMsg={disputeError}
+        onCancel={() => {
+          if (!resolvingDispute) {
+            setDisputeTarget(null);
+            setDisputeError(null);
+          }
+        }}
+        onResolve={async (decision, keputusanAdmin) => {
+          if (!disputeTarget || user.peran !== 'admin') return;
+          setResolvingDispute(true);
+          setDisputeError(null);
+          setCancelFeedback(null);
+          try {
+            await resolveDisputeByAdmin({
+              adminUid: user.id,
+              orderId: disputeTarget.order.id,
+              decision,
+              keputusanAdmin,
+            });
+            const resolvedOrderId = disputeTarget.order.id;
+            setDisputeTarget(null);
+            setCancelFeedback(
+              decision === 'selesai'
+                ? `Sengketa pesanan ${resolvedOrderId} diselesaikan untuk Penjual. Dana escrow dicairkan dan tercatat di activity_logs.`
+                : `Sengketa pesanan ${resolvedOrderId} diselesaikan untuk Pembeli (Refund). Dana escrow dikembalikan dan tercatat di activity_logs.`
+            );
+            await loadOrders();
+            onOrderCancelled?.();
+          } catch (err) {
+            setDisputeError(
+              err instanceof Error ? err.message : 'Gagal menyelesaikan sengketa.'
+            );
+          } finally {
+            setResolvingDispute(false);
           }
         }}
       />

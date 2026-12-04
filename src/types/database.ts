@@ -63,6 +63,7 @@ export interface ProductDoc {
   alasan_tolak?: string;
   id_pereservasi?: string;
   reservasi_hingga?: Timestamp | null;
+  id_order?: string;
 }
 
 export interface ProductMeasurementDoc {

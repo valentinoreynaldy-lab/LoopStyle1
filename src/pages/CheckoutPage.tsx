@@ -1,5 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, CheckCircle2, Clock, ShieldCheck } from 'lucide-react';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  ShieldCheck,
+} from 'lucide-react';
 import {
   MARKETPLACE_CONFIG,
   PAYMENT_METHODS,
@@ -12,6 +18,7 @@ import {
   submitCheckoutAtomic,
 } from '../services/cartCheckoutService';
 import { formatRupiah } from '../services/catalogService';
+import { payOrderSimulation } from '../services/orderLifecycleService';
 import { OrderDoc } from '../types/database';
 
 interface CheckoutPageProps {
@@ -51,6 +58,9 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [createdOrders, setCreatedOrders] = useState<OrderDoc[] | null>(null);
+  const [payingSimulation, setPayingSimulation] = useState(false);
+  const [paymentSimError, setPaymentSimError] = useState<string | null>(null);
+  const [paymentSimSuccess, setPaymentSimSuccess] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
@@ -122,6 +132,37 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     }
   };
 
+  const handlePaySimulationNow = async () => {
+    if (!user || !createdOrders || createdOrders.length === 0) return;
+    setPayingSimulation(true);
+    setPaymentSimError(null);
+    try {
+      for (const ord of createdOrders) {
+        if (ord.status_pesanan === 'menunggu_bayar') {
+          await payOrderSimulation({
+            buyerUid: user.id,
+            orderId: ord.id,
+          });
+        }
+      }
+      setCreatedOrders((prev) =>
+        prev
+          ? prev.map((ord) => ({ ...ord, status_pesanan: 'dibayar' }))
+          : prev
+      );
+      setPaymentSimSuccess(true);
+      onCartUpdated();
+    } catch (err) {
+      setPaymentSimError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyelesaikan pembayaran simulasi.'
+      );
+    } finally {
+      setPayingSimulation(false);
+    }
+  };
+
   if (createdOrders) {
     const totalTagihan = createdOrders.reduce(
       (sum, o) => sum + o.harga + o.ongkir,
@@ -135,19 +176,43 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             <CheckCircle2 className="w-6 h-6 text-[#8B1E24] shrink-0 mt-0.5" />
             <div className="space-y-1">
               <p className="text-xs tracking-wider uppercase text-[#615751]">
-                Pesanan Berhasil Dibuat
+                {paymentSimSuccess
+                  ? 'Pembayaran Simulasi Berhasil'
+                  : 'Pesanan Berhasil Dibuat'}
               </p>
               <h1 className="font-display text-3xl text-[#2C2623]">
-                Menunggu Pembayaran Simulasi
+                {paymentSimSuccess
+                  ? 'Dana Ditahan Aman di Escrow'
+                  : 'Menunggu Pembayaran Simulasi'}
               </h1>
             </div>
           </div>
 
           <p className="text-sm text-[#615751] leading-relaxed">
-            Pesanan Anda telah tercatat di database dengan status{' '}
-            <span className="font-semibold text-[#8B1E24]">menunggu_bayar</span>.
-            Simulasi pembayaran dan escrow akan dilanjutkan di tahap berikutnya.
+            {paymentSimSuccess ? (
+              <>
+                Pembayaran simulasi telah dikonfirmasi. Status pesanan berubah menjadi{' '}
+                <span className="font-semibold text-[#8B1E24]">dibayar</span>, dana ditahan di{' '}
+                <span className="font-semibold text-[#2C2623]">escrow</span>, dan produk ditandai{' '}
+                <span className="font-semibold text-[#2C2623]">terjual</span>. Penjual kini dapat menginput nomor resi pengiriman.
+              </>
+            ) : (
+              <>
+                Pesanan Anda telah tercatat di database dengan status{' '}
+                <span className="font-semibold text-[#8B1E24]">menunggu_bayar</span>.
+                Klik tombol simulasi di bawah untuk langsung membayar dan menahan dana di escrow, atau bayar nanti dari menu Pesanan Saya.
+              </>
+            )}
           </p>
+
+          {paymentSimError && (
+            <div
+              role="alert"
+              className="border border-[#8B1E24] bg-[#F5F0E6] p-3.5 text-sm text-[#8B1E24]"
+            >
+              {paymentSimError}
+            </div>
+          )}
 
           <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-4 space-y-2 text-sm">
             {createdOrders.map((ord) => (
@@ -172,20 +237,41 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            {!paymentSimSuccess && (
+              <button
+                type="button"
+                disabled={payingSimulation}
+                onClick={handlePaySimulationNow}
+                className="inline-flex items-center gap-2 px-6 py-3 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <CreditCard className="w-4 h-4" />
+                <span>
+                  {payingSimulation
+                    ? 'Memproses Pembayaran...'
+                    : 'Bayar Simulasi Sekarang'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onNavigateAccount}
-              className="px-6 py-3 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors cursor-pointer"
+              className={`px-6 py-3 text-sm font-medium transition-colors cursor-pointer ${
+                paymentSimSuccess
+                  ? 'bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B]'
+                  : 'border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6]'
+              }`}
             >
               Lihat Pesanan di Akun Saya
             </button>
-            <button
-              type="button"
-              onClick={onBackToCart}
-              className="px-5 py-3 text-sm font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] transition-colors cursor-pointer"
-            >
-              Kembali ke Keranjang
-            </button>
+            {!paymentSimSuccess && (
+              <button
+                type="button"
+                onClick={onBackToCart}
+                className="px-5 py-3 text-sm font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors cursor-pointer"
+              >
+                Kembali ke Keranjang
+              </button>
+            )}
           </div>
         </div>
       </section>

@@ -1,13 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { LogOut, ShieldCheck, Trash2 } from 'lucide-react';
 import {
   AdminDeleteProductModal,
   AdminDeleteTarget,
 } from '../components/AdminDeleteProductModal';
 import { AdminOrdersPanel } from '../components/AdminOrdersPanel';
+import { BuyerOrdersSection } from '../components/BuyerOrdersSection';
+import { SellerOrdersSection } from '../components/SellerOrdersSection';
 import { useAuth } from '../contexts/AuthContext';
 import {
-  fetchScopedOrders,
   fetchScopedSellerProducts,
   getRemainingLockoutSeconds,
   loginWithEmailPassword,
@@ -15,12 +16,15 @@ import {
   registerBuyerAccount,
   testUnauthorizedAccess,
 } from '../services/authService';
-import { formatRupiah } from '../services/catalogService';
+import {
+  EnrichedUserOrder,
+  fetchEnrichedOrdersForUser,
+} from '../services/orderLifecycleService';
 import {
   deleteProductByAdmin,
   fetchAllRunningOrderProductIdsAdmin,
 } from '../services/productService';
-import { OrderDoc, ProductDoc, UserDoc } from '../types/database';
+import { ProductDoc, UserDoc } from '../types/database';
 
 interface AccountPageProps {
   authNotice?: string | null;
@@ -54,7 +58,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   const [lockSeconds, setLockSeconds] = useState(0);
 
   // Data ter-filter sesuai aturan Firestore Security Rules
-  const [orders, setOrders] = useState<OrderDoc[]>([]);
+  const [buyerOrders, setBuyerOrders] = useState<EnrichedUserOrder[]>([]);
+  const [sellerOrders, setSellerOrders] = useState<EnrichedUserOrder[]>([]);
   const [sellerProducts, setSellerProducts] = useState<ProductDoc[]>([]);
   const [loadingData, setLoadingData] = useState(false);
   const [securityTestResult, setSecurityTestResult] = useState<string | null>(
@@ -89,49 +94,47 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     return () => window.clearInterval(timer);
   }, [lockSeconds]);
 
+  const loadAccountData = useCallback(async (currentUser: UserDoc) => {
+    setLoadingData(true);
+    try {
+      if (currentUser.peran !== 'admin') {
+        const enriched = await fetchEnrichedOrdersForUser(currentUser);
+        setBuyerOrders(enriched.buyerOrders);
+        setSellerOrders(enriched.sellerOrders);
+      }
+
+      if (
+        currentUser.peran === 'penjual' ||
+        currentUser.status_penjual === 'aktif' ||
+        currentUser.peran === 'admin'
+      ) {
+        const fetchedProducts = await fetchScopedSellerProducts(currentUser);
+        setSellerProducts(fetchedProducts);
+      }
+
+      if (currentUser.peran === 'admin') {
+        const txIds = await fetchAllRunningOrderProductIdsAdmin();
+        setAdminRunningTxIds(txIds);
+      }
+    } catch {
+      // Error sudah dicatat secara aman di console
+    } finally {
+      setLoadingData(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (!user) {
-      setOrders([]);
+      setBuyerOrders([]);
+      setSellerOrders([]);
       setSellerProducts([]);
       setAdminRunningTxIds(new Set());
       setSecurityTestResult(null);
       return;
     }
 
-    let active = true;
-    const loadScopedData = async () => {
-      setLoadingData(true);
-      try {
-        if (user.peran !== 'admin') {
-          const fetchedOrders = await fetchScopedOrders(user);
-          if (active) setOrders(fetchedOrders);
-        }
-
-        if (
-          user.peran === 'penjual' ||
-          user.status_penjual === 'aktif' ||
-          user.peran === 'admin'
-        ) {
-          const fetchedProducts = await fetchScopedSellerProducts(user);
-          if (active) setSellerProducts(fetchedProducts);
-        }
-
-        if (user.peran === 'admin') {
-          const txIds = await fetchAllRunningOrderProductIdsAdmin();
-          if (active) setAdminRunningTxIds(txIds);
-        }
-      } catch {
-        // Error sudah dicatat di handleFirestoreError
-      } finally {
-        if (active) setLoadingData(false);
-      }
-    };
-
-    loadScopedData();
-    return () => {
-      active = false;
-    };
-  }, [user]);
+    loadAccountData(user);
+  }, [user, loadAccountData]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -373,8 +376,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   // Tampilan saat sudah login (Akun Saya)
   const isAdmin = !authLoading && user.peran === 'admin';
   const isSeller = user.peran === 'penjual' || user.status_penjual === 'aktif';
-  const buyerOrders = orders.filter((ord) => ord.id_pembeli === user.id);
-  const incomingSellerOrders = orders.filter((ord) => ord.id_penjual === user.id);
   const roleLabel =
     isAdmin
       ? isSeller
@@ -466,37 +467,15 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             }}
           />
         ) : (
-          <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3">
-            <h2 className="font-display text-xl text-[#2C2623]">
-              Pesanan Saya
-            </h2>
-            <p className="text-xs text-[#615751]">
-              Menampilkan pesanan pembelian milik akun Anda.
-            </p>
-            {loadingData ? (
-              <p className="text-sm text-[#615751]">Memuat pesanan...</p>
-            ) : buyerOrders.length === 0 ? (
-              <p className="text-sm text-[#615751]">
-                Belum ada pesanan untuk akun ini.
-              </p>
-            ) : (
-              <ul className="divide-y divide-[#E2D8C8] text-sm">
-                {buyerOrders.map((ord) => (
-                  <li
-                    key={ord.id}
-                    className="py-2.5 flex items-center justify-between gap-4"
-                  >
-                    <span className="text-[#2C2623]">
-                      {ord.id} · {ord.status_pesanan}
-                    </span>
-                    <span className="font-medium text-[#8B1E24] tabular-nums">
-                      {formatRupiah(ord.harga)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          <BuyerOrdersSection
+            buyerUid={user.id}
+            orders={buyerOrders}
+            loading={loadingData}
+            onOrderUpdated={async () => {
+              await loadAccountData(user);
+              onProductMutated?.();
+            }}
+          />
         )}
 
         <div
@@ -594,37 +573,15 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
       {/* Pesanan Masuk untuk Penjual (selain Admin yang sudah melihat semua pesanan) */}
       {isSeller && !isAdmin && (
-        <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3">
-          <h2 className="font-display text-xl text-[#2C2623]">
-            Pesanan Masuk (Produk Saya)
-          </h2>
-          <p className="text-xs text-[#615751]">
-            Daftar pesanan dari pembeli yang masuk ke produk yang Anda jual.
-          </p>
-          {loadingData ? (
-            <p className="text-sm text-[#615751]">Memuat pesanan masuk...</p>
-          ) : incomingSellerOrders.length === 0 ? (
-            <p className="text-sm text-[#615751]">
-              Belum ada pesanan yang masuk ke produk Anda.
-            </p>
-          ) : (
-            <ul className="divide-y divide-[#E2D8C8] text-sm">
-              {incomingSellerOrders.map((ord) => (
-                <li
-                  key={ord.id}
-                  className="py-2.5 flex items-center justify-between gap-4"
-                >
-                  <span className="text-[#2C2623]">
-                    {ord.id} · Produk {ord.id_produk} · {ord.status_pesanan}
-                  </span>
-                  <span className="font-medium text-[#8B1E24] tabular-nums">
-                    {formatRupiah(ord.harga)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+        <SellerOrdersSection
+          sellerUid={user.id}
+          orders={sellerOrders}
+          loading={loadingData}
+          onOrderUpdated={async () => {
+            await loadAccountData(user);
+            onProductMutated?.();
+          }}
+        />
       )}
 
       {/* Pengujian Langsung Aturan Akses Firestore (hanya dirender untuk Admin) */}

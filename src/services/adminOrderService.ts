@@ -11,14 +11,23 @@ import {
 import { MARKETPLACE_CONFIG } from '../config/marketplaceConfig';
 import {
   COLLECTIONS,
+  DisputeDoc,
   EscrowDoc,
   OrderDoc,
   ProductDoc,
+  RatingDoc,
+  ShipmentDoc,
   StatusPesanan,
   UserDoc,
 } from '../types/database';
 import { sanitizeText } from '../utils/sanitize';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  auth,
+  db,
+  FirestoreErrorInfo,
+  handleFirestoreError,
+  OperationType,
+} from './firebase';
 
 export const ALL_ORDER_STATUSES: StatusPesanan[] = [
   'menunggu_bayar',
@@ -47,6 +56,9 @@ export interface AdminEnrichedOrder {
   buyerContact: string;
   sellerName: string;
   escrow: EscrowDoc | null;
+  shipment: ShipmentDoc | null;
+  dispute: DisputeDoc | null;
+  rating: RatingDoc | null;
   totalTagihan: number;
   komisiHitung: number;
   createdAtMs: number;
@@ -68,15 +80,56 @@ function getOrderTimestampMs(order: OrderDoc): number {
   return 0;
 }
 
+function logAdminErrorAndThrowFriendly(
+  error: unknown,
+  operationType: OperationType,
+  path: string,
+  friendlyMessage: string
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(friendlyMessage);
+}
+
+function isFirestorePermissionOrTechnicalError(error: unknown): boolean {
+  if (!(error instanceof Error)) return true;
+  const msg = error.message.toLowerCase();
+  return (
+    msg.includes('permission') ||
+    msg.includes('insufficient') ||
+    msg.includes('firebase') ||
+    msg.trim().startsWith('{')
+  );
+}
+
 /**
  * Mengambil seluruh data pesanan beserta informasi produk, pembeli, penjual,
- * dan escrow secara read-only khusus untuk Admin.
+ * escrow, pengiriman, sengketa, dan rating khusus untuk Admin.
  */
 export async function fetchAdminOrdersOverview(): Promise<AdminOrdersOverview> {
   let rawOrders: OrderDoc[] = [];
   let rawEscrows: EscrowDoc[] = [];
   let rawUsers: UserDoc[] = [];
   let rawProducts: ProductDoc[] = [];
+  let rawShipments: ShipmentDoc[] = [];
+  let rawDisputes: DisputeDoc[] = [];
+  let rawRatings: RatingDoc[] = [];
 
   try {
     const orderSnap = await getDocs(collection(db, COLLECTIONS.ORDERS));
@@ -112,6 +165,45 @@ export async function fetchAdminOrdersOverview(): Promise<AdminOrdersOverview> {
     handleFirestoreError(error, OperationType.LIST, COLLECTIONS.PRODUCTS);
   }
 
+  try {
+    const shipSnap = await getDocs(collection(db, COLLECTIONS.SHIPMENTS));
+    rawShipments = shipSnap.docs.map((d) => {
+      const data = d.data() as ShipmentDoc;
+      return {
+        ...data,
+        id_order: data.id_order || d.id,
+      };
+    });
+  } catch {
+    rawShipments = [];
+  }
+
+  try {
+    const disputeSnap = await getDocs(collection(db, COLLECTIONS.DISPUTES));
+    rawDisputes = disputeSnap.docs.map((d) => {
+      const data = d.data() as DisputeDoc;
+      return {
+        ...data,
+        id_order: data.id_order || d.id,
+      };
+    });
+  } catch {
+    rawDisputes = [];
+  }
+
+  try {
+    const ratingSnap = await getDocs(collection(db, COLLECTIONS.RATINGS));
+    rawRatings = ratingSnap.docs.map((d) => {
+      const data = d.data() as RatingDoc;
+      return {
+        ...data,
+        id_order: data.id_order || d.id,
+      };
+    });
+  } catch {
+    rawRatings = [];
+  }
+
   const userMap = new Map<string, UserDoc>();
   rawUsers.forEach((u) => userMap.set(u.id, u));
 
@@ -126,6 +218,15 @@ export async function fetchAdminOrdersOverview(): Promise<AdminOrdersOverview> {
       totalHeldEscrowAmount += e.jumlah;
     }
   });
+
+  const shipmentMap = new Map<string, ShipmentDoc>();
+  rawShipments.forEach((s) => shipmentMap.set(s.id_order, s));
+
+  const disputeMap = new Map<string, DisputeDoc>();
+  rawDisputes.forEach((d) => disputeMap.set(d.id_order, d));
+
+  const ratingMap = new Map<string, RatingDoc>();
+  rawRatings.forEach((r) => ratingMap.set(r.id_order, r));
 
   const countsByStatus: Record<StatusPesanan, number> = {
     menunggu_bayar: 0,
@@ -148,6 +249,9 @@ export async function fetchAdminOrdersOverview(): Promise<AdminOrdersOverview> {
       const seller = userMap.get(order.id_penjual);
       const product = productMap.get(order.id_produk);
       const escrow = escrowMap.get(order.id) || null;
+      const shipment = shipmentMap.get(order.id) || null;
+      const dispute = disputeMap.get(order.id) || null;
+      const rating = ratingMap.get(order.id) || null;
       const komisiHitung = Math.round(
         order.harga * MARKETPLACE_CONFIG.PERSENTASE_KOMISI
       );
@@ -160,6 +264,9 @@ export async function fetchAdminOrdersOverview(): Promise<AdminOrdersOverview> {
         buyerContact: buyer?.email || '-',
         sellerName: seller?.nama || order.id_penjual,
         escrow,
+        shipment,
+        dispute,
+        rating,
         totalTagihan: order.harga + order.ongkir,
         komisiHitung,
         createdAtMs: getOrderTimestampMs(order),
@@ -317,3 +424,110 @@ export async function cancelUnpaidOrderByAdmin(params: {
     );
   }
 }
+
+/**
+ * Menyelesaikan sengketa pesanan oleh Admin secara atomik:
+ * - Hanya untuk pesanan berstatus `sengketa` dengan dokumen `disputes/{orderId}` & `escrow/{orderId}` (`ditahan`).
+ * - Jika `decision === 'selesai'`: status pesanan -> `selesai`, dana escrow -> `dicairkan` ke penjual.
+ * - Jika `decision === 'refund'`: status pesanan -> `refund`, dana escrow -> `dikembalikan` ke pembeli.
+ * - Mencatat `keputusan_admin` pada `disputes/{orderId}` dan log ke `activity_logs`.
+ */
+export async function resolveDisputeByAdmin(params: {
+  adminUid: string;
+  orderId: string;
+  decision: 'selesai' | 'refund';
+  keputusanAdmin: string;
+}): Promise<void> {
+  const { adminUid, orderId, decision, keputusanAdmin } = params;
+  const cleanDecision = sanitizeText(keputusanAdmin, 300);
+
+  if (cleanDecision.length < 3) {
+    throw new Error('Catatan keputusan admin wajib diisi (minimal 3 karakter).');
+  }
+
+  const orderRef = doc(db, COLLECTIONS.ORDERS, orderId);
+  const escrowRef = doc(db, COLLECTIONS.ESCROW, orderId);
+  const disputeRef = doc(db, COLLECTIONS.DISPUTES, orderId);
+  const logRef = doc(
+    db,
+    COLLECTIONS.ACTIVITY_LOGS,
+    `log_admin_dispute_${orderId}_${Date.now()}`
+  );
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [orderSnap, escrowSnap, disputeSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(escrowRef),
+        tx.get(disputeRef),
+      ]);
+
+      if (!orderSnap.exists()) {
+        throw new Error('Pesanan tidak ditemukan.');
+      }
+      const order = orderSnap.data() as OrderDoc;
+      if (order.status_pesanan !== 'sengketa') {
+        throw new Error(
+          `Pesanan berstatus "${order.status_pesanan}" bukan dalam status sengketa.`
+        );
+      }
+
+      if (!escrowSnap.exists()) {
+        throw new Error('Data escrow untuk pesanan ini tidak ditemukan.');
+      }
+      const escrow = escrowSnap.data() as EscrowDoc;
+      if (escrow.status_dana !== 'ditahan') {
+        throw new Error(
+          `Dana escrow berstatus "${escrow.status_dana}" sudah tidak ditahan lagi.`
+        );
+      }
+
+      if (!disputeSnap.exists()) {
+        throw new Error('Dokumen sengketa untuk pesanan ini tidak ditemukan.');
+      }
+
+      const nextEscrowStatus =
+        decision === 'selesai' ? 'dicairkan' : 'dikembalikan';
+
+      tx.update(orderRef, {
+        status_pesanan: decision,
+      });
+
+      tx.update(escrowRef, {
+        status_dana: nextEscrowStatus,
+      });
+
+      tx.update(disputeRef, {
+        keputusan_admin: cleanDecision,
+      });
+
+      tx.set(logRef, {
+        siapa: adminUid,
+        aksi: sanitizeText(
+          decision === 'selesai'
+            ? `Admin menangkan penjual pada sengketa ${orderId} · Dana dicairkan`
+            : `Admin menangkan pembeli pada sengketa ${orderId} · Dana di-refund`,
+          200
+        ),
+        id_order: orderId,
+        id_produk: order.id_produk,
+        id_penjual: order.id_penjual,
+        alasan: cleanDecision,
+        status_lama: 'sengketa',
+        status_baru: decision,
+        waktu: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (!isFirestorePermissionOrTechnicalError(error)) {
+      throw error;
+    }
+    logAdminErrorAndThrowFriendly(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.ORDERS}/${orderId}`,
+      'Gagal menyelesaikan sengketa pesanan. Pastikan status masih sengketa dan coba lagi.'
+    );
+  }
+}
+
