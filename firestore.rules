@@ -422,13 +422,22 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/products/$(incoming().id_produk)) &&
           get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.id_penjual == incoming().id_penjual &&
           get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.harga == incoming().harga &&
+          incoming().komisi == math.round(get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.harga * 0.1) &&
           (
             get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.status_produk == 'aktif' ||
             (
               get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.status_produk == 'direservasi' &&
-              get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.id_pereservasi == request.auth.uid
+              (
+                get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.id_pereservasi == request.auth.uid ||
+                (
+                  get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.reservasi_hingga is timestamp &&
+                  get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.reservasi_hingga < request.time
+                )
+              )
             )
-          )
+          ) &&
+          getAfter(/databases/$(database)/documents/products/$(incoming().id_produk)).data.status_produk == 'direservasi' &&
+          getAfter(/databases/$(database)/documents/products/$(incoming().id_produk)).data.id_pereservasi == request.auth.uid
         )
       );
       allow update: if isValidId(orderId) && isSignedIn() && isValidOrder(incoming()) && (

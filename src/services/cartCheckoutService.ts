@@ -18,7 +18,51 @@ import {
   ProductDoc,
 } from '../types/database';
 import { sanitizeText } from '../utils/sanitize';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import {
+  auth,
+  db,
+  FirestoreErrorInfo,
+  handleFirestoreError,
+  OperationType,
+} from './firebase';
+
+function logTechErrorAndThrowFriendly(
+  error: unknown,
+  operationType: OperationType,
+  path: string,
+  friendlyMessage: string
+): never {
+  const errInfo: FirestoreErrorInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth.currentUser?.uid,
+      email: auth.currentUser?.email,
+      emailVerified: auth.currentUser?.emailVerified,
+      isAnonymous: auth.currentUser?.isAnonymous,
+      tenantId: auth.currentUser?.tenantId,
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(friendlyMessage);
+}
+
+function isFirestorePermissionOrTechnicalError(error: unknown): boolean {
+  if (!(error instanceof Error)) return true;
+  const msg = error.message.toLowerCase();
+  return (
+    msg.includes('permission') ||
+    msg.includes('insufficient') ||
+    msg.includes('firebase') ||
+    msg.trim().startsWith('{')
+  );
+}
 
 export interface CartItemWithProduct {
   cartId: string;
@@ -125,13 +169,14 @@ export async function reserveProductInCart(
       });
     });
   } catch (error) {
-    if (error instanceof Error && !error.message.includes('permission')) {
+    if (error instanceof Error && !isFirestorePermissionOrTechnicalError(error)) {
       throw error;
     }
-    handleFirestoreError(
+    logTechErrorAndThrowFriendly(
       error,
       OperationType.WRITE,
-      `${COLLECTIONS.PRODUCTS}/${productId}`
+      `${COLLECTIONS.PRODUCTS}/${productId}`,
+      'Terjadi kendala saat mereservasi produk. Silakan coba lagi.'
     );
   }
 }
@@ -227,13 +272,14 @@ export async function reserveProductForDirectCheckout(
       };
     });
   } catch (error) {
-    if (error instanceof Error && !error.message.includes('permission')) {
+    if (error instanceof Error && !isFirestorePermissionOrTechnicalError(error)) {
       throw error;
     }
-    handleFirestoreError(
+    logTechErrorAndThrowFriendly(
       error,
       OperationType.WRITE,
-      `${COLLECTIONS.PRODUCTS}/${productId}`
+      `${COLLECTIONS.PRODUCTS}/${productId}`,
+      'Terjadi kendala saat memulai pembelian produk. Silakan coba lagi.'
     );
   }
 
@@ -264,7 +310,11 @@ export async function releaseCartReservation(
   try {
     await runTransaction(db, async (tx) => {
       const productSnap = await tx.get(productRef);
-      tx.delete(cartRef);
+      const cartSnap = await tx.get(cartRef);
+
+      if (cartSnap.exists()) {
+        tx.delete(cartRef);
+      }
 
       if (!productSnap.exists()) return;
       const product = productSnap.data() as ProductDoc;
@@ -283,7 +333,8 @@ export async function releaseCartReservation(
 
         tx.set(logRef, {
           siapa: buyerUid,
-          aksi: `${reasonLabel}: ${product.judul}`,
+          aksi: sanitizeText(`${reasonLabel}: ${product.judul}`, 200),
+          id_produk: productId,
           status_lama: 'direservasi',
           status_baru: 'aktif',
           waktu: serverTimestamp(),
@@ -291,10 +342,11 @@ export async function releaseCartReservation(
       }
     });
   } catch (error) {
-    handleFirestoreError(
+    logTechErrorAndThrowFriendly(
       error,
       OperationType.WRITE,
-      `${COLLECTIONS.CARTS}/${buyerUid}_${productId}`
+      `${COLLECTIONS.CARTS}/${buyerUid}_${productId}`,
+      'Terjadi kendala saat memperbarui keranjang. Silakan coba lagi.'
     );
   }
 }
@@ -409,15 +461,19 @@ export async function submitCheckoutAtomic(
 
   try {
     await runTransaction(db, async (tx) => {
-      // 1. Baca semua produk terlebih dahulu di dalam transaksi
+      // 1. Baca semua produk dan keranjang terlebih dahulu di dalam transaksi
       const productRecords: {
         item: CartItemWithProduct;
         product: ProductDoc;
+        hasCartDoc: boolean;
       }[] = [];
 
       for (const item of input.items) {
         const prodRef = doc(db, COLLECTIONS.PRODUCTS, item.product.id);
+        const cartRef = doc(db, COLLECTIONS.CARTS, item.cartId);
         const prodSnap = await tx.get(prodRef);
+        const cartSnap = await tx.get(cartRef);
+
         if (!prodSnap.exists()) {
           throw new Error(`Produk "${item.product.judul}" tidak ditemukan.`);
         }
@@ -433,25 +489,37 @@ export async function submitCheckoutAtomic(
         const expiryMs = product.reservasi_hingga
           ? product.reservasi_hingga.toMillis()
           : 0;
+        const isExpiredReservation =
+          product.status_produk === 'direservasi' &&
+          expiryMs > 0 &&
+          expiryMs <= nowMs;
         const reservedByThisBuyer =
           product.status_produk === 'direservasi' &&
           product.id_pereservasi === input.buyerUid &&
           expiryMs > nowMs;
 
-        if (!reservedByThisBuyer && product.status_produk !== 'aktif') {
+        if (
+          !reservedByThisBuyer &&
+          product.status_produk !== 'aktif' &&
+          !isExpiredReservation
+        ) {
           throw new Error(
-            `Produk "${product.judul}" sudah direservasi pembeli lain atau waktu reservasi habis.`
+            `Produk "${product.judul}" sudah direservasi pembeli lain atau tidak tersedia.`
           );
         }
 
-        productRecords.push({ item, product });
+        productRecords.push({
+          item,
+          product,
+          hasCartDoc: cartSnap.exists(),
+        });
       }
 
-      // 2. Tulis semua pesanan, perbarui reservasi produk, hapus keranjang, dan catat activity_logs
+      // 2. Dalam satu transaksi atomik: buat order, reservasi produk, hapus keranjang (jika ada), dan catat activity_logs
       const billedSellers = new Set<string>();
       const nextExpiry = Timestamp.fromMillis(Date.now() + RESERVATION_MS);
 
-      for (const { item, product } of productRecords) {
+      for (const { item, product, hasCartDoc } of productRecords) {
         const orderId = `ord_${Date.now()}_${Math.random()
           .toString(36)
           .slice(2, 7)}`;
@@ -489,7 +557,9 @@ export async function submitCheckoutAtomic(
           reservasi_hingga: nextExpiry,
         });
 
-        tx.delete(doc(db, COLLECTIONS.CARTS, item.cartId));
+        if (hasCartDoc) {
+          tx.delete(doc(db, COLLECTIONS.CARTS, item.cartId));
+        }
 
         tx.set(
           doc(
@@ -499,7 +569,13 @@ export async function submitCheckoutAtomic(
           ),
           {
             siapa: input.buyerUid,
-            aksi: `Checkout pesanan ${orderId} (${product.judul})`,
+            aksi: sanitizeText(
+              `Checkout pesanan ${orderId} (${product.judul})`,
+              200
+            ),
+            id_order: orderId,
+            id_produk: product.id,
+            id_penjual: product.id_penjual,
             status_lama: product.status_produk,
             status_baru: 'menunggu_bayar',
             waktu: serverTimestamp(),
@@ -513,10 +589,15 @@ export async function submitCheckoutAtomic(
       }
     });
   } catch (error) {
-    if (error instanceof Error && !error.message.includes('permission')) {
+    if (error instanceof Error && !isFirestorePermissionOrTechnicalError(error)) {
       throw error;
     }
-    handleFirestoreError(error, OperationType.WRITE, COLLECTIONS.ORDERS);
+    logTechErrorAndThrowFriendly(
+      error,
+      OperationType.WRITE,
+      COLLECTIONS.ORDERS,
+      'Terjadi kendala saat membuat pesanan. Silakan coba lagi.'
+    );
   }
 
   return createdOrders;

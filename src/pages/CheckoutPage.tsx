@@ -101,9 +101,22 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
       setCreatedOrders(orders);
       onCartUpdated();
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'Gagal memproses checkout.'
-      );
+      const rawMessage = err instanceof Error ? err.message : '';
+      const isTechnicalOrJson =
+        !rawMessage ||
+        rawMessage.trim().startsWith('{') ||
+        rawMessage.toLowerCase().includes('permission') ||
+        rawMessage.toLowerCase().includes('insufficient') ||
+        rawMessage.toLowerCase().includes('authinfo');
+
+      if (isTechnicalOrJson) {
+        console.error('Checkout error detail:', err);
+        setErrorMsg(
+          'Terjadi kendala saat membuat pesanan. Silakan coba lagi.'
+        );
+      } else {
+        setErrorMsg(rawMessage);
+      }
     } finally {
       setSubmitting(false);
     }
