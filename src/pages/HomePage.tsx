@@ -1,14 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Database, RefreshCw, Trash2 } from 'lucide-react';
+import { Database, RefreshCw } from 'lucide-react';
 import {
   AdminDeleteProductModal,
   AdminDeleteTarget,
 } from '../components/AdminDeleteProductModal';
-import { ProductVisual } from '../components/ProductVisual';
+import { CategoryFilterBar } from '../components/CategoryFilterBar';
+import { ProductCard } from '../components/ProductCard';
 import { useAuth } from '../contexts/AuthContext';
 import {
   fetchActiveProductsFromFirestore,
-  formatRupiah,
   seedInitialDatabaseAsAdmin,
 } from '../services/catalogService';
 import {
@@ -157,29 +157,29 @@ export const HomePage: React.FC<HomePageProps> = ({
     <div>
       {/* Bagian 1: Hero Editorial */}
       <section className="border-b border-[#E2D8C8]">
-        <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
+        <div className="max-w-[1200px] mx-auto px-3 sm:px-6 py-10 lg:py-16 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
           <div className="lg:col-span-6 flex flex-col justify-center space-y-6">
             <p className="text-xs tracking-wider uppercase text-[#615751]">
               Kurasi Preloved & Thrift Terpercaya
             </p>
-            <h1 className="font-display text-4xl sm:text-5xl text-[#2C2623] leading-[1.15] text-balance">
+            <h1 className="font-display text-3xl sm:text-5xl text-[#2C2623] leading-[1.15] text-balance">
               Pakaian berkarakter dengan ukuran jelas dan transaksi aman.
             </h1>
             <p className="text-base text-[#615751] leading-relaxed max-w-xl">
               Setiap item di loopstyle dikurasi dari lemari pilihan, diukur ulang dalam sentimeter, dan dilindungi simulasi sistem escrow sampai barang tiba di tanganmu.
             </p>
-            <div className="flex flex-wrap items-center gap-4 pt-2">
+            <div className="flex flex-wrap items-center gap-3 sm:gap-4 pt-2">
               <button
                 type="button"
                 onClick={scrollToCatalog}
-                className="px-6 py-3 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] px-6 py-3 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Lihat Katalog
               </button>
               <button
                 type="button"
                 onClick={onNavigateSell}
-                className="px-4 py-3 text-sm font-medium text-[#2C2623] border border-[#E2D8C8] hover:border-[#2C2623] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] px-4 py-3 text-sm font-medium text-[#2C2623] border border-[#E2D8C8] hover:border-[#2C2623] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Pelajari Sell with Us
               </button>
@@ -211,58 +211,37 @@ export const HomePage: React.FC<HomePageProps> = ({
       {/* Bagian 2: Daftar Produk dari Database Firestore */}
       <section
         ref={catalogRef}
-        className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-8"
+        className="max-w-[1200px] mx-auto px-3 sm:px-6 py-8 sm:py-14 space-y-5 sm:space-y-8"
       >
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E2D8C8] pb-6">
-          <div className="space-y-1.5">
-            <p className="text-xs tracking-wider uppercase text-[#615751]">
-              Katalog Langsung dari Firestore
-            </p>
-            <h2 className="font-display text-2xl sm:text-3xl text-[#2C2623]">
-              Koleksi Aktif ({filteredProducts.length})
-            </h2>
-          </div>
-
-          {products.length > 0 && (
-            <div
-              role="tablist"
-              aria-label="Filter kategori produk"
-              className="flex flex-wrap items-center gap-1.5"
-            >
-              {categories.map((cat) => {
-                const active = selectedCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`px-3.5 py-2 text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                      active
-                        ? 'bg-[#2C2623] text-[#F5F0E6] border-[#2C2623]'
-                        : 'bg-transparent text-[#615751] border-[#E2D8C8] hover:text-[#2C2623] hover:border-[#2C2623]'
-                    }`}
-                  >
-                    {cat}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+        <div className="space-y-1.5 border-b border-[#E2D8C8] pb-4 sm:pb-6">
+          <p className="text-xs tracking-wider uppercase text-[#615751]">
+            Katalog Langsung dari Firestore
+          </p>
+          <h2 className="font-display text-2xl sm:text-3xl text-[#2C2623]">
+            Koleksi Aktif ({filteredProducts.length})
+          </h2>
         </div>
+
+        {/* Filter Kategori Sticky & Geser Horizontal */}
+        {products.length > 0 && (
+          <CategoryFilterBar
+            categories={categories}
+            selectedCategory={selectedCategory}
+            onSelectCategory={setSelectedCategory}
+          />
+        )}
 
         {/* Status Error */}
         {errorMessage && (
           <div
             role="alert"
-            className="border border-[#8B1E24] bg-[#FAF6EE] p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+            className="border border-[#8B1E24] bg-[#FAF6EE] p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
           >
             <p className="text-sm text-[#8B1E24]">{errorMessage}</p>
             <button
               type="button"
               onClick={loadProducts}
-              className="inline-flex items-center gap-2 px-4 py-2 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Coba Lagi</span>
@@ -278,16 +257,16 @@ export const HomePage: React.FC<HomePageProps> = ({
 
         {/* Status Memuat (tunggu authLoading jika produk kosong agar tampilan sesuai peran tidak berkedip) */}
         {showEmptySkeleton && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
-            {Array.from({ length: 6 }).map((_, idx) => (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-5 lg:gap-6">
+            {Array.from({ length: 8 }).map((_, idx) => (
               <div
                 key={idx}
-                className="border border-[#E2D8C8] bg-[#FAF6EE] p-4 space-y-4 animate-pulse"
+                className="border border-[#E2D8C8] bg-[#FAF6EE] p-2.5 sm:p-4 space-y-2.5 animate-pulse"
               >
-                <div className="aspect-[4/3] bg-[#EDE5D7]" />
-                <div className="h-4 bg-[#EDE5D7] w-1/3" />
-                <div className="h-5 bg-[#EDE5D7] w-3/4" />
+                <div className="aspect-square bg-[#EDE5D7]" />
+                <div className="h-4 bg-[#EDE5D7] w-3/4" />
                 <div className="h-4 bg-[#EDE5D7] w-1/2" />
+                <div className="h-3 bg-[#EDE5D7] w-2/3" />
               </div>
             ))}
           </div>
@@ -311,7 +290,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                   type="button"
                   disabled={seeding}
                   onClick={handleSeedDatabase}
-                  className="px-5 py-2.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+                  className="min-h-[44px] px-5 py-2.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
                 >
                   {seeding
                     ? 'Mengisi Data Contoh...'
@@ -320,7 +299,7 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <button
                   type="button"
                   onClick={loadProducts}
-                  className="px-4 py-2.5 text-sm font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors cursor-pointer"
+                  className="min-h-[44px] px-4 py-2.5 text-sm font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors cursor-pointer"
                 >
                   Muat Ulang Data
                 </button>
@@ -335,103 +314,25 @@ export const HomePage: React.FC<HomePageProps> = ({
           )
         )}
 
-        {/* Grid Produk Aktif */}
+        {/* Grid Produk Aktif: 2 kolom HP, 3 kolom tablet, 4 kolom desktop */}
         {!loading && filteredProducts.length > 0 && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-5 lg:gap-6">
             {filteredProducts.map((product) => (
-              <article
+              <ProductCard
                 key={product.id}
-                className="group border border-[#E2D8C8] bg-[#FAF6EE] flex flex-col justify-between transition-transform duration-200 ease-out hover:-translate-y-0.5"
-              >
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => onSelectProduct(product)}
-                    className="w-full text-left block cursor-pointer"
-                  >
-                    <ProductVisual
-                      foto={product.foto[0] || 'svg:scarf'}
-                      judul={product.judul}
-                      kategori={product.kategori}
-                    />
-                  </button>
-
-                  <div className="p-5 space-y-2.5">
-                    <div className="text-xs text-[#615751] flex items-center gap-1.5">
-                      <span>{product.kategori}</span>
-                      <span aria-hidden="true">·</span>
-                      <span>Kondisi {product.kondisi}/10</span>
-                    </div>
-
-                    <h3 className="font-display text-lg text-[#2C2623] leading-snug">
-                      <button
-                        type="button"
-                        onClick={() => onSelectProduct(product)}
-                        className="text-left hover:text-[#8B1E24] transition-colors cursor-pointer"
-                      >
-                        {product.judul}
-                      </button>
-                    </h3>
-
-                    <p className="text-base font-semibold text-[#8B1E24] tabular-nums">
-                      {formatRupiah(product.harga)}
-                    </p>
-
-                    {product.measurement && (
-                      <div className="pt-2 border-t border-[#E2D8C8] space-y-1">
-                        <p className="text-xs text-[#2C2623] tabular-nums">
-                          Dada {product.measurement.dada_cm} cm · Panjang{' '}
-                          {product.measurement.panjang_cm} cm · Bahu{' '}
-                          {product.measurement.bahu_cm} cm
-                        </p>
-                        <p className="text-xs text-[#615751] line-clamp-2 leading-relaxed">
-                          {product.measurement.catatan}
-                        </p>
-                      </div>
-                    )}
-                  </div>
-                </div>
-
-                <div className="px-5 pb-5 pt-1 space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => onSelectProduct(product)}
-                    className="w-full py-2.5 text-xs font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] transition-colors cursor-pointer"
-                  >
-                    Lihat Detail Produk
-                  </button>
-
-                  {/* Tombol Hapus Produk hanya dirender untuk Admin */}
-                  {isAdmin && (() => {
-                    const inTransaction = runningTxIds.has(product.id);
-                    return (
-                      <div className="space-y-1">
-                        <button
-                          type="button"
-                          disabled={inTransaction}
-                          onClick={() => {
-                            setDeleteError(null);
-                            setDeleteTarget({
-                              id: product.id,
-                              judul: product.judul,
-                              id_penjual: product.id_penjual,
-                            });
-                          }}
-                          className="w-full py-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Hapus Produk</span>
-                        </button>
-                        {inTransaction && (
-                          <p className="text-[11px] text-[#8B1E24] text-center">
-                            Produk sedang dalam transaksi
-                          </p>
-                        )}
-                      </div>
-                    );
-                  })()}
-                </div>
-              </article>
+                product={product}
+                onSelect={onSelectProduct}
+                isAdmin={isAdmin}
+                inTransaction={runningTxIds.has(product.id)}
+                onAdminDelete={(target) => {
+                  setDeleteError(null);
+                  setDeleteTarget({
+                    id: target.id,
+                    judul: target.judul,
+                    id_penjual: target.id_penjual,
+                  });
+                }}
+              />
             ))}
           </div>
         )}

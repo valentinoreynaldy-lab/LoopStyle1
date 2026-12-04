@@ -13,11 +13,13 @@
 }
 
 @layer base {
-  html {
+  html,
+  body {
     background-color: #F5F0E6;
     color: #2C2623;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
   }
 
   h1, h2, h3, .font-display {
@@ -27,4 +29,13 @@
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

@@ -4,7 +4,15 @@ interface ProductVisualProps {
   foto: string;
   judul: string;
   kategori: string;
+  aspectRatio?: '4/3' | 'square' | '3/4';
+  loading?: 'lazy' | 'eager';
 }
+
+const ASPECT_CLASSES: Record<'4/3' | 'square' | '3/4', string> = {
+  '4/3': 'aspect-[4/3]',
+  square: 'aspect-square',
+  '3/4': 'aspect-[3/4]',
+};
 
 /**
  * Menampilkan foto produk dari aset lokal atau ilustrasi garis vintage
@@ -14,18 +22,23 @@ export const ProductVisual: React.FC<ProductVisualProps> = ({
   foto,
   judul,
   kategori,
+  aspectRatio = '4/3',
+  loading = 'lazy',
 }) => {
   const [imgError, setImgError] = useState(false);
 
   const isSvgIllustration = foto.startsWith('svg:') || imgError;
   const variant = foto.replace('svg:', '');
+  const aspectClass = ASPECT_CLASSES[aspectRatio];
 
   if (!isSvgIllustration) {
     return (
-      <div className="aspect-[4/3] w-full overflow-hidden bg-[#EDE5D7]">
+      <div className={`${aspectClass} w-full overflow-hidden bg-[#EDE5D7]`}>
         <img
           src={foto}
           alt={judul}
+          loading={loading}
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setImgError(true)}
           className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
@@ -35,12 +48,14 @@ export const ProductVisual: React.FC<ProductVisualProps> = ({
   }
 
   return (
-    <div className="aspect-[4/3] w-full overflow-hidden bg-[#EDE5D7] flex flex-col items-center justify-center p-6 relative border-b border-[#E2D8C8]">
-      <div className="w-24 h-24 text-[#8B1E24]/80 flex items-center justify-center">
+    <div
+      className={`${aspectClass} w-full overflow-hidden bg-[#EDE5D7] flex flex-col items-center justify-center p-4 sm:p-6 relative border-b border-[#E2D8C8]`}
+    >
+      <div className="w-16 h-16 sm:w-24 sm:h-24 text-[#8B1E24]/80 flex items-center justify-center">
         {renderGarmentSvg(variant)}
       </div>
-      <span className="mt-3 text-xs tracking-wider uppercase text-[#615751]">
-        {kategori} · Ilustrasi Katalog
+      <span className="mt-2 sm:mt-3 text-[10px] sm:text-xs tracking-wider uppercase text-[#615751] text-center truncate max-w-full">
+        {kategori} · Ilustrasi
       </span>
     </div>
   );

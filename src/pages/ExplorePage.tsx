@@ -1,15 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Search, SlidersHorizontal } from 'lucide-react';
 import {
   AdminDeleteProductModal,
   AdminDeleteTarget,
 } from '../components/AdminDeleteProductModal';
-import { ProductVisual } from '../components/ProductVisual';
+import { CategoryFilterBar } from '../components/CategoryFilterBar';
+import { ProductCard } from '../components/ProductCard';
 import { useAuth } from '../contexts/AuthContext';
-import {
-  fetchActiveProductsFromFirestore,
-  formatRupiah,
-} from '../services/catalogService';
+import { fetchActiveProductsFromFirestore } from '../services/catalogService';
 import {
   deleteProductByAdmin,
   fetchAllRunningOrderProductIdsAdmin,
@@ -173,13 +171,18 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     setConditionFilter('semua');
   };
 
+  const exploreCategories = useMemo(
+    () => ['Semua', ...ALLOWED_CATEGORIES],
+    []
+  );
+
   return (
-    <section className="max-w-[1200px] mx-auto px-4 sm:px-6 py-10 sm:py-14 space-y-8">
-      <div className="border-b border-[#E2D8C8] pb-6 space-y-2">
+    <section className="max-w-[1200px] mx-auto px-3 sm:px-6 py-6 sm:py-12 space-y-5 sm:space-y-8">
+      <div className="border-b border-[#E2D8C8] pb-4 sm:pb-6 space-y-2">
         <p className="text-xs tracking-wider uppercase text-[#615751]">
           Jelajah Koleksi Terkurasi
         </p>
-        <h1 className="font-display text-3xl sm:text-4xl text-[#2C2623]">
+        <h1 className="font-display text-2xl sm:text-4xl text-[#2C2623]">
           Temukan Pakaian Preloved Pilihan
         </h1>
         <p className="text-sm text-[#615751]">
@@ -187,10 +190,17 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
         </p>
       </div>
 
+      {/* Filter Kategori Sticky & Geser Horizontal */}
+      <CategoryFilterBar
+        categories={exploreCategories}
+        selectedCategory={categoryFilter}
+        onSelectCategory={setCategoryFilter}
+      />
+
       {/* Panel Pencarian & Filter */}
-      <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-5 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end">
-          <div className="md:col-span-5 space-y-1.5">
+      <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-3.5 sm:p-5 space-y-4">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 sm:gap-4 items-end">
+          <div className="md:col-span-5 space-y-1.5 min-w-0">
             <label
               htmlFor="jelajah-cari"
               className="block text-xs font-medium text-[#2C2623]"
@@ -205,12 +215,12 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
                 placeholder="Cari jaket, blazer, sutra, rajut..."
-                className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
               />
             </div>
           </div>
 
-          <div className="md:col-span-2 space-y-1.5">
+          <div className="md:col-span-2 space-y-1.5 min-w-0">
             <label
               htmlFor="filter-kategori"
               className="block text-xs font-medium text-[#2C2623]"
@@ -221,7 +231,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
               id="filter-kategori"
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className="w-full px-3 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+              className="w-full min-h-[44px] px-3 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
             >
               <option value="Semua">Semua</option>
               {ALLOWED_CATEGORIES.map((cat) => (
@@ -232,7 +242,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
             </select>
           </div>
 
-          <div className="md:col-span-2 space-y-1.5">
+          <div className="md:col-span-2 space-y-1.5 min-w-0">
             <label
               htmlFor="filter-harga"
               className="block text-xs font-medium text-[#2C2623]"
@@ -245,7 +255,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
               onChange={(e) =>
                 setPriceFilter(e.target.value as PriceRangeFilter)
               }
-              className="w-full px-3 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+              className="w-full min-h-[44px] px-3 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
             >
               <option value="semua">Semua Harga</option>
               <option value="under_200">&lt; Rp 200.000</option>
@@ -254,8 +264,8 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
             </select>
           </div>
 
-          <div className="md:col-span-3 grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
+          <div className="md:col-span-3 grid grid-cols-2 gap-2.5 sm:gap-3 min-w-0">
+            <div className="space-y-1.5 min-w-0">
               <label
                 htmlFor="filter-ukuran"
                 className="block text-xs font-medium text-[#2C2623]"
@@ -266,7 +276,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                 id="filter-ukuran"
                 value={sizeFilter}
                 onChange={(e) => setSizeFilter(e.target.value as SizeFilter)}
-                className="w-full px-2.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                className="w-full min-h-[44px] px-2.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
               >
                 <option value="semua">Semua</option>
                 <option value="sm">S/M (≤104 cm)</option>
@@ -275,7 +285,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
               </select>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 min-w-0">
               <label
                 htmlFor="filter-kondisi"
                 className="block text-xs font-medium text-[#2C2623]"
@@ -288,7 +298,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                 onChange={(e) =>
                   setConditionFilter(e.target.value as ConditionFilter)
                 }
-                className="w-full px-2.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                className="w-full min-h-[44px] px-2.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
               >
                 <option value="semua">Semua</option>
                 <option value="8plus">Skala ≥ 8/10</option>
@@ -298,15 +308,15 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2 border-t border-[#E2D8C8] text-xs text-[#615751]">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2D8C8] text-xs text-[#615751]">
           <span className="inline-flex items-center gap-1.5">
-            <SlidersHorizontal className="w-3.5 h-3.5" />
+            <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
             <span>Menampilkan {filteredProducts.length} hasil cocok</span>
           </span>
           <button
             type="button"
             onClick={resetFilters}
-            className="text-[#8B1E24] hover:underline font-medium cursor-pointer"
+            className="min-h-[44px] px-2 inline-flex items-center text-[#8B1E24] hover:underline font-medium cursor-pointer"
           >
             Atur Ulang Filter
           </button>
@@ -326,20 +336,21 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
-          {Array.from({ length: 6 }).map((_, idx) => (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-5 lg:gap-6">
+          {Array.from({ length: 8 }).map((_, idx) => (
             <div
               key={idx}
-              className="border border-[#E2D8C8] bg-[#FAF6EE] p-4 space-y-3 animate-pulse"
+              className="border border-[#E2D8C8] bg-[#FAF6EE] p-2.5 sm:p-4 space-y-2.5 animate-pulse"
             >
-              <div className="aspect-[4/3] bg-[#EDE5D7]" />
-              <div className="h-4 bg-[#EDE5D7] w-2/3" />
-              <div className="h-4 bg-[#EDE5D7] w-1/3" />
+              <div className="aspect-square bg-[#EDE5D7]" />
+              <div className="h-4 bg-[#EDE5D7] w-3/4" />
+              <div className="h-4 bg-[#EDE5D7] w-1/2" />
+              <div className="h-3 bg-[#EDE5D7] w-2/3" />
             </div>
           ))}
         </div>
       ) : filteredProducts.length === 0 ? (
-        <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-10 text-center space-y-3">
+        <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-8 sm:p-10 text-center space-y-3">
           <p className="font-display text-2xl text-[#2C2623]">
             Tidak ada produk yang cocok
           </p>
@@ -349,96 +360,29 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
           <button
             type="button"
             onClick={resetFilters}
-            className="px-5 py-2.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors cursor-pointer"
+            className="min-h-[44px] px-5 py-2.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors cursor-pointer"
           >
             Tampilkan Semua Produk Aktif
           </button>
         </div>
       ) : (
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-5 lg:gap-6">
           {filteredProducts.map((product) => (
-            <article
+            <ProductCard
               key={product.id}
-              className="group border border-[#E2D8C8] bg-[#FAF6EE] flex flex-col justify-between transition-transform duration-200 ease-out hover:-translate-y-0.5"
-            >
-              <div>
-                <button
-                  type="button"
-                  onClick={() => onSelectProduct(product)}
-                  className="w-full text-left block cursor-pointer"
-                >
-                  <ProductVisual
-                    foto={product.foto[0] || 'svg:scarf'}
-                    judul={product.judul}
-                    kategori={product.kategori}
-                  />
-                </button>
-                <div className="p-5 space-y-2">
-                  <div className="text-xs text-[#615751] flex items-center gap-1.5">
-                    <span>{product.kategori}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Kondisi {product.kondisi}/10</span>
-                  </div>
-                  <h2 className="font-display text-lg text-[#2C2623] leading-snug">
-                    <button
-                      type="button"
-                      onClick={() => onSelectProduct(product)}
-                      className="text-left hover:text-[#8B1E24] transition-colors cursor-pointer"
-                    >
-                      {product.judul}
-                    </button>
-                  </h2>
-                  <p className="text-base font-semibold text-[#8B1E24] tabular-nums">
-                    {formatRupiah(product.harga)}
-                  </p>
-                  {product.measurement && (
-                    <p className="text-xs text-[#615751] tabular-nums pt-1">
-                      Dada {product.measurement.dada_cm} cm · Panjang{' '}
-                      {product.measurement.panjang_cm} cm
-                    </p>
-                  )}
-                </div>
-              </div>
-              <div className="px-5 pb-5 space-y-2">
-                <button
-                  type="button"
-                  onClick={() => onSelectProduct(product)}
-                  className="w-full py-2.5 text-xs font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] transition-colors cursor-pointer"
-                >
-                  Lihat Detail Produk
-                </button>
-
-                {/* Tombol Hapus Produk hanya dirender untuk Admin */}
-                {isAdmin && (() => {
-                  const inTransaction = runningTxIds.has(product.id);
-                  return (
-                    <div className="space-y-1">
-                      <button
-                        type="button"
-                        disabled={inTransaction}
-                        onClick={() => {
-                          setDeleteError(null);
-                          setDeleteTarget({
-                            id: product.id,
-                            judul: product.judul,
-                            id_penjual: product.id_penjual,
-                          });
-                        }}
-                        className="w-full py-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        <span>Hapus Produk</span>
-                      </button>
-                      {inTransaction && (
-                        <p className="text-[11px] text-[#8B1E24] text-center">
-                          Produk sedang dalam transaksi
-                        </p>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-            </article>
+              product={product}
+              onSelect={onSelectProduct}
+              isAdmin={isAdmin}
+              inTransaction={runningTxIds.has(product.id)}
+              onAdminDelete={(target) => {
+                setDeleteError(null);
+                setDeleteTarget({
+                  id: target.id,
+                  judul: target.judul,
+                  id_penjual: target.id_penjual,
+                });
+              }}
+            />
           ))}
         </div>
       )}
