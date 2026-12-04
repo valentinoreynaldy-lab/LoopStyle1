@@ -200,15 +200,21 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
 
           <div className="lg:col-span-6">
-            <div className="h-full min-h-[260px] lg:min-h-[380px] border border-[#E2D8C8] bg-[#EDE5D7] overflow-hidden">
+            <div className="relative h-full min-h-[260px] lg:min-h-[380px] border border-[#E2D8C8] bg-[#EDE5D7] overflow-hidden">
               {!heroImgError ? (
-                <img
-                  src="/src/assets/images/hero_vintage_wardrobe_1796263918155.jpg"
-                  alt="Rak kurasi pakaian preloved vintage loopstyle"
-                  referrerPolicy="no-referrer"
-                  onError={() => setHeroImgError(true)}
-                  className="w-full h-full object-cover"
-                />
+                <>
+                  <img
+                    src="/assets/aistudio/WhatsApp_Image_2026-12-04_at_15.30.40_529037d7.jpeg"
+                    alt="Koleksi kurasi fashion thrifting loopstyle"
+                    referrerPolicy="no-referrer"
+                    onError={() => setHeroImgError(true)}
+                    className="w-full h-full object-cover object-center sepia-[0.14] saturate-[0.9] contrast-[1.04] brightness-[0.96]"
+                  />
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-tr from-[#2C2623]/15 via-[#8B1E24]/[0.05] to-[#F5F0E6]/20"
+                  />
+                </>
               ) : (
                 <div className="w-full h-full flex items-center justify-center p-8 text-center">
                   <span className="font-display text-2xl text-[#615751]">
