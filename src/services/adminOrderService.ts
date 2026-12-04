@@ -29,6 +29,11 @@ import {
   handleFirestoreError,
   OperationType,
 } from './firebase';
+import {
+  AUTO_COMPLETE_HOURS,
+  autoCompleteExpiredDeliveredOrder,
+  getShipmentArrivalMs,
+} from './orderLifecycleService';
 
 export const ALL_ORDER_STATUSES: StatusPesanan[] = [
   'menunggu_bayar',
@@ -234,6 +239,49 @@ export async function fetchAdminOrdersOverview(): Promise<AdminOrdersOverview> {
 
   const ratingMap = new Map<string, RatingDoc>();
   rawRatings.forEach((r) => ratingMap.set(r.id_order, r));
+
+  // Auto-selesaikan pesanan berstatus 'diterima' yang sudah lewat 2 hari (48 jam)
+  const adminActorUid = auth.currentUser?.uid;
+  if (adminActorUid) {
+    await Promise.all(
+      rawOrders.map(async (order, idx) => {
+        const escrow = escrowMap.get(order.id);
+        const shipment = shipmentMap.get(order.id) || null;
+        const arrivalMs = getShipmentArrivalMs(shipment);
+        const isExpired =
+          order.status_pesanan === 'diterima' &&
+          escrow?.status_dana === 'ditahan' &&
+          arrivalMs > 0 &&
+          Date.now() >= arrivalMs + AUTO_COMPLETE_HOURS * 3600 * 1000;
+
+        if (!isExpired) return;
+        try {
+          const completed = await autoCompleteExpiredDeliveredOrder({
+            actorUid: adminActorUid,
+            orderId: order.id,
+            isAdmin: true,
+          });
+          if (completed) {
+            rawOrders[idx] = { ...order, status_pesanan: 'selesai' };
+            if (escrow) {
+              if (escrow.status_dana === 'ditahan' && Number.isFinite(escrow.jumlah)) {
+                totalHeldEscrowAmount = Math.max(0, totalHeldEscrowAmount - escrow.jumlah);
+              }
+              escrowMap.set(order.id, { ...escrow, status_dana: 'dicairkan' });
+            }
+            if (shipment) {
+              shipmentMap.set(order.id, {
+                ...shipment,
+                status_kirim: 'selesai_otomatis',
+              });
+            }
+          }
+        } catch {
+          // Abaikan bila gagal karena selisih waktu server
+        }
+      })
+    );
+  }
 
   const countsByStatus: Record<StatusPesanan, number> = {
     menunggu_bayar: 0,

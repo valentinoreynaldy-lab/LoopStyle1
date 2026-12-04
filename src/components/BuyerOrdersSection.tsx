@@ -6,6 +6,7 @@ import {
   ChevronUp,
   Clock,
   CreditCard,
+  PackageCheck,
   RotateCcw,
   ShieldCheck,
   Star,
@@ -21,6 +22,9 @@ import {
   cancelUnpaidOrderByBuyer,
   confirmOrderReceivedByBuyer,
   EnrichedUserOrder,
+  formatRemainingConfirmationWindow,
+  getShipmentArrivalMs,
+  markOrderArrivedAtBuyer,
   payOrderSimulation,
   submitDisputeByBuyer,
   submitOrderRatingByBuyer,
@@ -159,6 +163,30 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Gagal membatalkan pesanan.'
+      );
+    } finally {
+      setBusyOrderId(null);
+    }
+  };
+
+  const handleMarkArrived = async (orderId: string) => {
+    setBusyOrderId(orderId);
+    setErrorMsg(null);
+    setFeedback(null);
+    try {
+      await markOrderArrivedAtBuyer({
+        actorUid: buyerUid,
+        orderId,
+      });
+      setFeedback(
+        `Paket pesanan ${orderId} ditandai sudah tiba. Anda memiliki waktu 2 hari (48 jam) untuk memeriksa barang; jika lewat 2 hari tanpa konfirmasi atau sengketa, Anda dianggap puas dan dana otomatis cair ke penjual.`
+      );
+      await onOrderUpdated();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menandai paket sudah tiba.'
       );
     } finally {
       setBusyOrderId(null);
@@ -356,22 +384,23 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
             const canConfirmOrDispute =
               order.status_pesanan === 'dikirim' ||
               order.status_pesanan === 'diterima';
+            const canMarkArrived =
+              order.status_pesanan === 'dikirim' && Boolean(shipment);
             const canInputReturnResi =
               order.status_pesanan === 'sengketa' &&
               dispute?.status_sengketa === 'menunggu_retur';
             const canRate = order.status_pesanan === 'selesai' && !rating;
 
-            const sentAtMs =
-              shipment?.dikirim_pada &&
-              typeof shipment.dikirim_pada.toMillis === 'function'
-                ? shipment.dikirim_pada.toMillis()
-                : 0;
-            const deadlineMs = sentAtMs
-              ? sentAtMs + AUTO_COMPLETE_HOURS * 3600 * 1000
+            const arrivalMs = getShipmentArrivalMs(shipment);
+            const deadlineMs = arrivalMs
+              ? arrivalMs + AUTO_COMPLETE_HOURS * 3600 * 1000
               : 0;
-            const remainingHours = deadlineMs
-              ? Math.max(0, Math.ceil((deadlineMs - Date.now()) / (3600 * 1000)))
-              : 0;
+            const remainingLabel = deadlineMs
+              ? formatRemainingConfirmationWindow(deadlineMs)
+              : '';
+            const isAutoCompleted =
+              order.status_pesanan === 'selesai' &&
+              shipment?.status_kirim === 'selesai_otomatis';
 
             return (
               <li key={order.id} className="bg-[#F5F0E6]">
@@ -428,14 +457,35 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                     </button>
                   </div>
 
-                  {/* Info Batas Konfirmasi 48 Jam */}
-                  {canConfirmOrDispute && sentAtMs > 0 && (
-                    <div className="border border-[#E2D8C8] bg-[#FAF6EE] px-3 py-2 text-[11px] text-[#615751] flex items-center gap-2">
-                      <Clock className="w-3.5 h-3.5 text-[#8B1E24] shrink-0" />
+                  {/* Info Status Pengiriman & Batas Konfirmasi 2 Hari (48 Jam) */}
+                  {order.status_pesanan === 'dikirim' && shipment && (
+                    <div className="border border-[#E2D8C8] bg-[#FAF6EE] px-3 py-2.5 text-[11px] text-[#615751] flex items-start gap-2">
+                      <Truck className="w-3.5 h-3.5 text-[#8B1E24] shrink-0 mt-0.5" />
                       <span>
-                        {remainingHours > 0
-                          ? `Batas konfirmasi 48 jam: sekitar ${remainingHours} jam lagi sebelum dana dapat diklaim otomatis oleh penjual.`
-                          : 'Batas waktu 48 jam setelah pengiriman telah lewat. Segera konfirmasi atau ajukan pengembalian dengan bukti foto.'}
+                        Pesanan sedang dikirim. Jika paket sudah tiba, klik{' '}
+                        <strong className="text-[#2C2623]">Paket Sudah Tiba</strong>{' '}
+                        untuk mulai batas cek 2 hari (48 jam), atau langsung klik{' '}
+                        <strong className="text-[#2C2623]">Barang Sesuai &amp; Selesaikan</strong>.
+                      </span>
+                    </div>
+                  )}
+
+                  {order.status_pesanan === 'diterima' && arrivalMs > 0 && (
+                    <div className="border border-[#8B1E24]/30 bg-[#FAF6EE] px-3 py-2.5 text-[11px] text-[#2C2623] flex items-start gap-2">
+                      <Clock className="w-3.5 h-3.5 text-[#8B1E24] shrink-0 mt-0.5" />
+                      <span>
+                        {Date.now() < deadlineMs
+                          ? `Barang sudah sampai. Anda memiliki waktu 2 hari / 48 jam (sisa ${remainingLabel}) untuk konfirmasi atau ajukan sengketa. Jika tidak ada konfirmasi setelah 2 hari, Anda dianggap puas dan dana otomatis cair ke penjual.`
+                          : 'Batas waktu konfirmasi 2 hari (48 jam) setelah barang sampai telah berakhir. Pesanan dianggap puas dan segera diselesaikan otomatis.'}
+                      </span>
+                    </div>
+                  )}
+
+                  {isAutoCompleted && (
+                    <div className="border border-[#E2D8C8] bg-[#FAF6EE] px-3 py-2 text-[11px] text-[#615751] flex items-center gap-2">
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[#2C2623] shrink-0" />
+                      <span>
+                        Diselesaikan otomatis setelah 2 hari barang sampai (pembeli dianggap puas) · Dana escrow telah dicairkan ke penjual.
                       </span>
                     </div>
                   )}
@@ -455,7 +505,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                               setErrorMsg(null);
                               setPayTarget(item);
                             }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
                           >
                             <CreditCard className="w-3.5 h-3.5" />
                             <span>Bayar Simulasi Sekarang</span>
@@ -468,7 +518,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                               setCancelReason('');
                               setCancelTarget(item);
                             }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] bg-[#FAF6EE] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-60 transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] bg-[#FAF6EE] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-60 transition-colors cursor-pointer"
                           >
                             <XCircle className="w-3.5 h-3.5" />
                             <span>Batalkan Pesanan</span>
@@ -478,6 +528,19 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
 
                       {canConfirmOrDispute && (
                         <>
+                          {canMarkArrived && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleMarkArrived(order.id)}
+                              className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 text-xs font-medium border border-[#2C2623] text-[#2C2623] bg-[#FAF6EE] hover:bg-[#EDE5D7] disabled:opacity-60 transition-colors cursor-pointer"
+                            >
+                              <PackageCheck className="w-3.5 h-3.5" />
+                              <span>
+                                {isBusy ? 'Memproses...' : 'Paket Sudah Tiba'}
+                              </span>
+                            </button>
+                          )}
                           <button
                             type="button"
                             disabled={isBusy}
@@ -485,7 +548,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                               setErrorMsg(null);
                               setConfirmTarget(item);
                             }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-[#2C2623] text-[#F5F0E6] hover:bg-[#8B1E24] disabled:opacity-60 transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 text-xs font-medium bg-[#2C2623] text-[#F5F0E6] hover:bg-[#8B1E24] disabled:opacity-60 transition-colors cursor-pointer"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             <span>Barang Sesuai &amp; Selesaikan</span>
@@ -499,7 +562,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                               setDisputePhotos([]);
                               setDisputeTarget(item);
                             }}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] bg-[#FAF6EE] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-60 transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 min-h-[44px] px-3.5 py-2 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] bg-[#FAF6EE] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-60 transition-colors cursor-pointer"
                           >
                             <AlertTriangle className="w-3.5 h-3.5" />
                             <span>Ajukan Pengembalian / Sengketa</span>
@@ -712,8 +775,24 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
                                 </span>
                               </p>
                               <p className="text-[#615751]">
-                                Status Pengiriman: {shipment.status_kirim}
+                                Status Kirim: {shipment.status_kirim}
                               </p>
+                              {shipment.dikirim_pada &&
+                                typeof shipment.dikirim_pada.toMillis ===
+                                  'function' && (
+                                  <p className="text-[#615751]">
+                                    Dikirim pada:{' '}
+                                    {formatOrderTime(
+                                      shipment.dikirim_pada.toMillis()
+                                    )}
+                                  </p>
+                                )}
+                              {arrivalMs > 0 && (
+                                <p className="text-[#615751]">
+                                  Tiba di pembeli:{' '}
+                                  {formatOrderTime(arrivalMs)}
+                                </p>
+                              )}
                               {shipment.foto_sebelum_kirim &&
                                 shipment.foto_sebelum_kirim.filter((s) =>
                                   isSafeImageSrc(s)

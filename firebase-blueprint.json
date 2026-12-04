@@ -369,7 +369,12 @@
         "dikirim_pada": {
           "type": "string",
           "format": "date-time",
-          "description": "Waktu saat penjual menginput resi untuk batas auto-selesai 48 jam"
+          "description": "Waktu saat penjual menginput resi pengiriman"
+        },
+        "diterima_pada": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu saat paket ditandai sudah sampai di pembeli untuk batas konfirmasi 2 hari (48 jam)"
         }
       },
       "required": ["id_order", "kurir", "nomor_resi", "status_kirim"]

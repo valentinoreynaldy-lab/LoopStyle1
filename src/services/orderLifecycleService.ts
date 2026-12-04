@@ -156,36 +156,69 @@ export async function fetchEnrichedOrdersForUser(user: UserDoc): Promise<{
 
   const enrichedList = await Promise.all(
     Array.from(orderMap.values()).map(async (order) => {
-      const [escrow, shipment, dispute, rating] = await Promise.all([
+      let [escrow, shipment, dispute, rating] = await Promise.all([
         safeGetDoc<EscrowDoc>(COLLECTIONS.ESCROW, order.id),
         safeGetDoc<ShipmentDoc>(COLLECTIONS.SHIPMENTS, order.id),
         safeGetDoc<DisputeDoc>(COLLECTIONS.DISPUTES, order.id),
         safeGetDoc<RatingDoc>(COLLECTIONS.RATINGS, order.id),
       ]);
 
-      const product = productMap.get(order.id_produk) || null;
+      let currentOrder = order;
+      const arrivalMs = getShipmentArrivalMs(shipment);
+      const isExpiredAutoComplete =
+        currentOrder.status_pesanan === 'diterima' &&
+        escrow?.status_dana === 'ditahan' &&
+        arrivalMs > 0 &&
+        Date.now() >= arrivalMs + AUTO_COMPLETE_HOURS * 3600 * 1000;
+
+      if (isExpiredAutoComplete) {
+        try {
+          const completed = await autoCompleteExpiredDeliveredOrder({
+            actorUid: user.id,
+            orderId: currentOrder.id,
+            isAdmin: user.peran === 'admin',
+          });
+          if (completed) {
+            currentOrder = { ...currentOrder, status_pesanan: 'selesai' };
+            escrow = escrow ? { ...escrow, status_dana: 'dicairkan' } : escrow;
+            shipment = shipment
+              ? { ...shipment, status_kirim: 'selesai_otomatis' }
+              : shipment;
+          }
+        } catch {
+          // Abaikan jika terjadi selisih waktu server/klien atau perubahan bersamaan
+        }
+      }
+
+      const product = productMap.get(currentOrder.id_produk) || null;
       const firstPhoto =
         product && product.foto.length > 0 && isSafeImageSrc(product.foto[0])
           ? product.foto[0]
           : null;
       const komisiHitung =
-        typeof order.komisi === 'number' && Number.isFinite(order.komisi)
-          ? order.komisi
-          : Math.round(order.harga * MARKETPLACE_CONFIG.PERSENTASE_KOMISI);
+        typeof currentOrder.komisi === 'number' &&
+        Number.isFinite(currentOrder.komisi)
+          ? currentOrder.komisi
+          : Math.round(
+              currentOrder.harga * MARKETPLACE_CONFIG.PERSENTASE_KOMISI
+            );
 
       return {
-        order,
+        order: currentOrder,
         product,
-        productTitle: product?.judul || `Produk (${order.id_produk})`,
+        productTitle: product?.judul || `Produk (${currentOrder.id_produk})`,
         productPhoto: firstPhoto,
         escrow,
         shipment,
         dispute,
         rating,
-        createdAtMs: getOrderTimestampMs(order),
-        totalTagihan: order.harga + order.ongkir,
+        createdAtMs: getOrderTimestampMs(currentOrder),
+        totalTagihan: currentOrder.harga + currentOrder.ongkir,
         komisiHitung,
-        netPenjual: Math.max(0, order.harga - komisiHitung + order.ongkir),
+        netPenjual: Math.max(
+          0,
+          currentOrder.harga - komisiHitung + currentOrder.ongkir
+        ),
       } satisfies EnrichedUserOrder;
     })
   );
@@ -634,10 +667,214 @@ export async function cancelUnpaidOrderByBuyer(params: {
 }
 
 export const AUTO_COMPLETE_HOURS = 48;
+export const AUTO_COMPLETE_DAYS = 2;
+
+export function getShipmentArrivalMs(shipment: ShipmentDoc | null): number {
+  if (
+    shipment?.diterima_pada &&
+    typeof shipment.diterima_pada.toMillis === 'function'
+  ) {
+    return shipment.diterima_pada.toMillis();
+  }
+  return 0;
+}
+
+export function formatRemainingConfirmationWindow(deadlineMs: number): string {
+  const diffMs = deadlineMs - Date.now();
+  if (diffMs <= 0) return 'waktu habis';
+  const totalMinutes = Math.ceil(diffMs / 60000);
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const minutes = totalMinutes % 60;
+  if (days > 0) {
+    return hours > 0 ? `${days} hari ${hours} jam` : `${days} hari`;
+  }
+  if (hours > 0) {
+    return minutes > 0 ? `${hours} jam ${minutes} menit` : `${hours} jam`;
+  }
+  return `${Math.max(1, minutes)} menit`;
+}
 
 /**
- * Penjual mengklaim penyelesaian otomatis setelah 48 jam sejak `dikirim_pada`
- * apabila pembeli tidak mengajukan sengketa.
+ * Menandai bahwa paket sudah sampai di alamat pembeli (`dikirim` -> `diterima`).
+ * Mencatat `diterima_pada` di `shipments/{orderId}` sebagai titik awal batas
+ * konfirmasi pembeli selama 2 hari (48 jam).
+ */
+export async function markOrderArrivedAtBuyer(params: {
+  actorUid: string;
+  orderId: string;
+  isAdmin?: boolean;
+}): Promise<void> {
+  const { actorUid, orderId, isAdmin = false } = params;
+  const orderRef = doc(db, COLLECTIONS.ORDERS, orderId);
+  const shipmentRef = doc(db, COLLECTIONS.SHIPMENTS, orderId);
+  const logRef = doc(
+    db,
+    COLLECTIONS.ACTIVITY_LOGS,
+    `log_arrived_${orderId}_${Date.now()}`
+  );
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const [orderSnap, shipmentSnap] = await Promise.all([
+        tx.get(orderRef),
+        tx.get(shipmentRef),
+      ]);
+
+      if (!orderSnap.exists()) {
+        throw new Error('Pesanan tidak ditemukan.');
+      }
+      const order = orderSnap.data() as OrderDoc;
+
+      const isParticipant =
+        order.id_pembeli === actorUid || order.id_penjual === actorUid;
+      if (!isAdmin && !isParticipant) {
+        throw new Error('Anda tidak memiliki akses untuk memperbarui pesanan ini.');
+      }
+
+      if (order.status_pesanan !== 'dikirim') {
+        throw new Error(
+          `Pesanan berstatus "${order.status_pesanan}" tidak dapat ditandai baru sampai.`
+        );
+      }
+
+      if (!shipmentSnap.exists()) {
+        throw new Error('Data pengiriman belum tercatat untuk pesanan ini.');
+      }
+      const shipment = shipmentSnap.data() as ShipmentDoc;
+      if (shipment.diterima_pada) {
+        throw new Error('Waktu paket sampai sudah tercatat sebelumnya.');
+      }
+
+      const actorLabel = isAdmin
+        ? 'Admin'
+        : order.id_pembeli === actorUid
+          ? 'Pembeli'
+          : 'Penjual';
+
+      tx.update(orderRef, {
+        status_pesanan: 'diterima',
+      });
+      tx.update(shipmentRef, {
+        status_kirim: 'tiba_di_pembeli',
+        diterima_pada: serverTimestamp(),
+      });
+      tx.set(logRef, {
+        siapa: actorUid,
+        aksi: sanitizeText(
+          `${actorLabel} menandai paket sudah sampai di pembeli — batas konfirmasi 2 hari (48 jam) dimulai`,
+          200
+        ),
+        id_order: orderId,
+        id_produk: order.id_produk,
+        id_penjual: order.id_penjual,
+        status_lama: 'dikirim',
+        status_baru: 'diterima',
+        waktu: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (!isFirestorePermissionOrTechnicalError(error)) {
+      throw error;
+    }
+    logTechErrorAndThrowFriendly(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.ORDERS}/${orderId}`,
+      'Gagal menandai barang sudah sampai di pembeli. Silakan coba lagi.'
+    );
+  }
+}
+
+/**
+ * Menyelesaikan pesanan `diterima` secara otomatis jika sudah lewat 2 hari (48 jam)
+ * sejak barang sampai (`diterima_pada`) tanpa konfirmasi atau sengketa dari pembeli.
+ * Pembeli dianggap puas sehingga dana escrow otomatis dicairkan ke penjual.
+ */
+export async function autoCompleteExpiredDeliveredOrder(params: {
+  actorUid: string;
+  orderId: string;
+  isAdmin?: boolean;
+}): Promise<boolean> {
+  const { actorUid, orderId, isAdmin = false } = params;
+  const orderRef = doc(db, COLLECTIONS.ORDERS, orderId);
+  const escrowRef = doc(db, COLLECTIONS.ESCROW, orderId);
+  const shipmentRef = doc(db, COLLECTIONS.SHIPMENTS, orderId);
+  const logRef = doc(
+    db,
+    COLLECTIONS.ACTIVITY_LOGS,
+    `log_autocomp_${orderId}_${Date.now()}`
+  );
+
+  let didComplete = false;
+  await runTransaction(db, async (tx) => {
+    const [orderSnap, escrowSnap, shipmentSnap] = await Promise.all([
+      tx.get(orderRef),
+      tx.get(escrowRef),
+      tx.get(shipmentRef),
+    ]);
+
+    if (!orderSnap.exists() || !escrowSnap.exists() || !shipmentSnap.exists()) {
+      return;
+    }
+
+    const order = orderSnap.data() as OrderDoc;
+    const escrow = escrowSnap.data() as EscrowDoc;
+    const shipment = shipmentSnap.data() as ShipmentDoc;
+
+    if (
+      !isAdmin &&
+      order.id_pembeli !== actorUid &&
+      order.id_penjual !== actorUid
+    ) {
+      return;
+    }
+    if (order.status_pesanan !== 'diterima') return;
+    if (escrow.status_dana !== 'ditahan') return;
+
+    const arrivalMs = getShipmentArrivalMs(shipment);
+    if (!arrivalMs) return;
+
+    const deadlineMs = arrivalMs + AUTO_COMPLETE_HOURS * 3600 * 1000;
+    if (Date.now() < deadlineMs) return;
+
+    const komisi =
+      typeof order.komisi === 'number' && Number.isFinite(order.komisi)
+        ? order.komisi
+        : Math.round(order.harga * MARKETPLACE_CONFIG.PERSENTASE_KOMISI);
+    const netPenjual = Math.max(0, order.harga - komisi + order.ongkir);
+
+    tx.update(orderRef, {
+      status_pesanan: 'selesai',
+    });
+    tx.update(escrowRef, {
+      status_dana: 'dicairkan',
+    });
+    tx.update(shipmentRef, {
+      status_kirim: 'selesai_otomatis',
+    });
+    tx.set(logRef, {
+      siapa: actorUid,
+      aksi: sanitizeText(
+        `Auto-selesai 2 hari (48 jam) setelah barang sampai — pembeli dianggap puas · Escrow dicairkan (Bersih penjual: ${formatRupiah(netPenjual)})`,
+        200
+      ),
+      id_order: orderId,
+      id_produk: order.id_produk,
+      id_penjual: order.id_penjual,
+      status_lama: 'diterima',
+      status_baru: 'selesai',
+      waktu: serverTimestamp(),
+    });
+    didComplete = true;
+  });
+
+  return didComplete;
+}
+
+/**
+ * Penjual memproses penyelesaian otomatis jika batas waktu 2 hari (48 jam) sejak
+ * barang sampai (`diterima_pada`) sudah terlewati dan pembeli tidak mengajukan sengketa.
  */
 export async function claimAutoCompleteBySeller(params: {
   sellerUid: string;
@@ -669,12 +906,11 @@ export async function claimAutoCompleteBySeller(params: {
       if (order.id_penjual !== sellerUid) {
         throw new Error('Anda hanya dapat menyelesaikan pesanan produk milik Anda.');
       }
-      if (
-        order.status_pesanan !== 'dikirim' &&
-        order.status_pesanan !== 'diterima'
-      ) {
+      if (order.status_pesanan !== 'diterima') {
         throw new Error(
-          `Pesanan berstatus "${order.status_pesanan}" tidak memenuhi syarat auto-selesai.`
+          order.status_pesanan === 'dikirim'
+            ? 'Tandai paket sudah sampai di pembeli terlebih dahulu agar hitungan 2 hari (48 jam) dimulai.'
+            : `Pesanan berstatus "${order.status_pesanan}" tidak memenuhi syarat auto-selesai.`
         );
       }
 
@@ -682,21 +918,17 @@ export async function claimAutoCompleteBySeller(params: {
         throw new Error('Data pengiriman tidak ditemukan.');
       }
       const shipment = shipmentSnap.data() as ShipmentDoc;
-      if (
-        !shipment.dikirim_pada ||
-        typeof shipment.dikirim_pada.toMillis !== 'function'
-      ) {
+      const arrivalMs = getShipmentArrivalMs(shipment);
+      if (!arrivalMs) {
         throw new Error(
-          'Waktu pengiriman belum tercatat sehingga auto-selesai 48 jam belum tersedia.'
+          'Waktu paket sampai belum tercatat sehingga batas 2 hari (48 jam) belum dimulai.'
         );
       }
 
-      const deadlineMs =
-        shipment.dikirim_pada.toMillis() + AUTO_COMPLETE_HOURS * 3600 * 1000;
+      const deadlineMs = arrivalMs + AUTO_COMPLETE_HOURS * 3600 * 1000;
       if (Date.now() < deadlineMs) {
-        const remainingHours = Math.ceil((deadlineMs - Date.now()) / (3600 * 1000));
         throw new Error(
-          `Batas waktu 48 jam belum lewat. Sisa sekitar ${remainingHours} jam lagi.`
+          `Batas konfirmasi 2 hari (48 jam) setelah barang sampai belum lewat. Sisa ${formatRemainingConfirmationWindow(deadlineMs)} lagi.`
         );
       }
 
@@ -721,18 +953,18 @@ export async function claimAutoCompleteBySeller(params: {
         status_dana: 'dicairkan',
       });
       tx.update(shipmentRef, {
-        status_kirim: 'diterima',
+        status_kirim: 'selesai_otomatis',
       });
       tx.set(logRef, {
         siapa: sellerUid,
         aksi: sanitizeText(
-          `Klaim auto-selesai (>48 jam kirim) · Escrow dicairkan (Bersih penjual: ${formatRupiah(netPenjual)})`,
+          `Auto-selesai 2 hari (48 jam) setelah barang sampai — pembeli dianggap puas · Escrow dicairkan (Bersih penjual: ${formatRupiah(netPenjual)})`,
           200
         ),
         id_order: orderId,
         id_produk: order.id_produk,
         id_penjual: sellerUid,
-        status_lama: order.status_pesanan,
+        status_lama: 'diterima',
         status_baru: 'selesai',
         waktu: serverTimestamp(),
       });
@@ -745,7 +977,7 @@ export async function claimAutoCompleteBySeller(params: {
       error,
       OperationType.UPDATE,
       `${COLLECTIONS.ORDERS}/${orderId}`,
-      'Gagal memproses auto-selesai 48 jam. Pastikan batas waktu 48 jam sudah terlewati.'
+      'Gagal memproses auto-selesai 2 hari. Pastikan barang sudah sampai lebih dari 48 jam.'
     );
   }
 }

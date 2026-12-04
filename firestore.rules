@@ -157,7 +157,7 @@ service cloud.firestore {
 
     function isValidShipment(data) {
       return data.keys().hasAll(['id_order', 'kurir', 'nomor_resi', 'status_kirim']) &&
-        data.keys().hasOnly(['id_order', 'kurir', 'nomor_resi', 'status_kirim', 'foto_sebelum_kirim', 'dikirim_pada']) &&
+        data.keys().hasOnly(['id_order', 'kurir', 'nomor_resi', 'status_kirim', 'foto_sebelum_kirim', 'dikirim_pada', 'diterima_pada']) &&
         isValidId(data.id_order) &&
         data.kurir is string && data.kurir.size() >= 1 && data.kurir.size() <= 60 &&
         data.nomor_resi is string && data.nomor_resi.size() <= 80 &&
@@ -167,7 +167,8 @@ service cloud.firestore {
           (!(data.foto_sebelum_kirim.size() > 0) || (data.foto_sebelum_kirim[0] is string && data.foto_sebelum_kirim[0].size() >= 1 && data.foto_sebelum_kirim[0].size() <= 350000)) &&
           (!(data.foto_sebelum_kirim.size() > 1) || (data.foto_sebelum_kirim[1] is string && data.foto_sebelum_kirim[1].size() >= 1 && data.foto_sebelum_kirim[1].size() <= 350000))
         )) &&
-        (!('dikirim_pada' in data) || data.dikirim_pada is timestamp);
+        (!('dikirim_pada' in data) || data.dikirim_pada is timestamp) &&
+        (!('diterima_pada' in data) || data.diterima_pada is timestamp);
     }
 
     function isValidDispute(data) {
@@ -571,13 +572,32 @@ service cloud.firestore {
         incoming().komisi == existing().komisi &&
         incoming().waktu_dibuat == existing().waktu_dibuat &&
         incoming().diff(existing()).affectedKeys().hasOnly(['status_pesanan']) && (
-        // 1. Admin: membatalkan pesanan menunggu_bayar atau menyelesaikan sengketa
+        // 1. Admin: membatalkan pesanan menunggu_bayar, menandai barang sampai, auto-selesai >2 hari setelah sampai, atau menyelesaikan sengketa
         (
           isAdmin() &&
           (
             (
               existing().status_pesanan == 'menunggu_bayar' &&
               incoming().status_pesanan == 'dibatalkan'
+            ) ||
+            (
+              existing().status_pesanan == 'dikirim' &&
+              incoming().status_pesanan == 'diterima' &&
+              exists(/databases/$(database)/documents/shipments/$(orderId)) &&
+              !('diterima_pada' in get(/databases/$(database)/documents/shipments/$(orderId)).data) &&
+              getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.status_kirim == 'tiba_di_pembeli' &&
+              getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.diterima_pada == request.time
+            ) ||
+            (
+              existing().status_pesanan == 'diterima' &&
+              incoming().status_pesanan == 'selesai' &&
+              exists(/databases/$(database)/documents/shipments/$(orderId)) &&
+              get(/databases/$(database)/documents/shipments/$(orderId)).data.diterima_pada is timestamp &&
+              request.time >= get(/databases/$(database)/documents/shipments/$(orderId)).data.diterima_pada + duration.value(48, 'h') &&
+              exists(/databases/$(database)/documents/escrow/$(orderId)) &&
+              get(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'ditahan' &&
+              getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'dicairkan' &&
+              getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.status_kirim == 'selesai_otomatis'
             ) ||
             (
               existing().status_pesanan == 'sengketa' &&
@@ -597,7 +617,7 @@ service cloud.firestore {
             )
           )
         ) ||
-        // 2. Pembeli: bayar simulasi, batalkan menunggu_bayar, konfirmasi barang sesuai, atau ajukan sengketa
+        // 2. Pembeli: bayar simulasi, batalkan menunggu_bayar, tandai barang tiba, konfirmasi barang sesuai, atau ajukan sengketa
         (
           existing().id_pembeli == request.auth.uid &&
           (
@@ -614,6 +634,14 @@ service cloud.firestore {
               incoming().status_pesanan == 'dibatalkan'
             ) ||
             (
+              existing().status_pesanan == 'dikirim' &&
+              incoming().status_pesanan == 'diterima' &&
+              exists(/databases/$(database)/documents/shipments/$(orderId)) &&
+              !('diterima_pada' in get(/databases/$(database)/documents/shipments/$(orderId)).data) &&
+              getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.status_kirim == 'tiba_di_pembeli' &&
+              getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.diterima_pada == request.time
+            ) ||
+            (
               existing().status_pesanan in ['dikirim', 'diterima'] &&
               incoming().status_pesanan == 'selesai' &&
               exists(/databases/$(database)/documents/escrow/$(orderId)) &&
@@ -628,7 +656,7 @@ service cloud.firestore {
             )
           )
         ) ||
-        // 3. Penjual: input resi+foto kirim, klaim auto-selesai >48 jam, atau konfirmasi retur diterima
+        // 3. Penjual: input resi+foto kirim, tandai barang sampai di pembeli, auto-selesai >2 hari setelah sampai, atau konfirmasi retur diterima
         (
           existing().id_penjual == request.auth.uid &&
           (
@@ -640,14 +668,23 @@ service cloud.firestore {
               getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.nomor_resi.size() >= 3
             ) ||
             (
-              existing().status_pesanan in ['dikirim', 'diterima'] &&
+              existing().status_pesanan == 'dikirim' &&
+              incoming().status_pesanan == 'diterima' &&
+              exists(/databases/$(database)/documents/shipments/$(orderId)) &&
+              !('diterima_pada' in get(/databases/$(database)/documents/shipments/$(orderId)).data) &&
+              getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.status_kirim == 'tiba_di_pembeli' &&
+              getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.diterima_pada == request.time
+            ) ||
+            (
+              existing().status_pesanan == 'diterima' &&
               incoming().status_pesanan == 'selesai' &&
               exists(/databases/$(database)/documents/shipments/$(orderId)) &&
-              get(/databases/$(database)/documents/shipments/$(orderId)).data.dikirim_pada is timestamp &&
-              request.time >= get(/databases/$(database)/documents/shipments/$(orderId)).data.dikirim_pada + duration.value(48, 'h') &&
+              get(/databases/$(database)/documents/shipments/$(orderId)).data.diterima_pada is timestamp &&
+              request.time >= get(/databases/$(database)/documents/shipments/$(orderId)).data.diterima_pada + duration.value(48, 'h') &&
               exists(/databases/$(database)/documents/escrow/$(orderId)) &&
               get(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'ditahan' &&
-              getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'dicairkan'
+              getAfter(/databases/$(database)/documents/escrow/$(orderId)).data.status_dana == 'dicairkan' &&
+              getAfter(/databases/$(database)/documents/shipments/$(orderId)).data.status_kirim == 'selesai_otomatis'
             ) ||
             (
               existing().status_pesanan == 'sengketa' &&
@@ -707,15 +744,27 @@ service cloud.firestore {
         exists(/databases/$(database)/documents/orders/$(existing().id_order)) && (
         (
           isAdmin() &&
-          get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'sengketa' &&
           (
             (
-              incoming().status_dana == 'dicairkan' &&
-              getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'sengketa' &&
+              (
+                (
+                  incoming().status_dana == 'dicairkan' &&
+                  getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
+                ) ||
+                (
+                  incoming().status_dana == 'dikembalikan' &&
+                  getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'refund'
+                )
+              )
             ) ||
             (
-              incoming().status_dana == 'dikembalikan' &&
-              getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'refund'
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'diterima' &&
+              incoming().status_dana == 'dicairkan' &&
+              exists(/databases/$(database)/documents/shipments/$(existing().id_order)) &&
+              get(/databases/$(database)/documents/shipments/$(existing().id_order)).data.diterima_pada is timestamp &&
+              request.time >= get(/databases/$(database)/documents/shipments/$(existing().id_order)).data.diterima_pada + duration.value(48, 'h') &&
+              getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
             )
           )
         ) ||
@@ -729,11 +778,11 @@ service cloud.firestore {
           get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid &&
           (
             (
-              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan in ['dikirim', 'diterima'] &&
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'diterima' &&
               incoming().status_dana == 'dicairkan' &&
               exists(/databases/$(database)/documents/shipments/$(existing().id_order)) &&
-              get(/databases/$(database)/documents/shipments/$(existing().id_order)).data.dikirim_pada is timestamp &&
-              request.time >= get(/databases/$(database)/documents/shipments/$(existing().id_order)).data.dikirim_pada + duration.value(48, 'h') &&
+              get(/databases/$(database)/documents/shipments/$(existing().id_order)).data.diterima_pada is timestamp &&
+              request.time >= get(/databases/$(database)/documents/shipments/$(existing().id_order)).data.diterima_pada + duration.value(48, 'h') &&
               getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
             ) ||
             (
@@ -791,30 +840,52 @@ service cloud.firestore {
         isAdmin() ||
         (
           incoming().id_order == existing().id_order &&
+          (!('dikirim_pada' in existing()) || incoming().dikirim_pada == existing().dikirim_pada) &&
           exists(/databases/$(database)/documents/orders/$(existing().id_order)) &&
           (
+            // Penjual memperbarui kurir / nomor resi selama masih dikirim
             (
               get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid &&
               get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'dikirim' &&
-              incoming().nomor_resi.size() >= 3
+              incoming().nomor_resi.size() >= 3 &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['kurir', 'nomor_resi'])
             ) ||
+            // Penjual atau Pembeli menandai paket sudah tiba di pembeli (mulai hitung mundur 2 hari / 48 jam)
+            (
+              (
+                get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid ||
+                get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid
+              ) &&
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'dikirim' &&
+              !('diterima_pada' in existing()) &&
+              incoming().status_kirim == 'tiba_di_pembeli' &&
+              'diterima_pada' in incoming() &&
+              incoming().diterima_pada == request.time &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status_kirim', 'diterima_pada']) &&
+              getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'diterima'
+            ) ||
+            // Penjual menyelesaikan otomatis setelah 2 hari (48 jam) sejak paket tiba di pembeli
             (
               get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_penjual == request.auth.uid &&
-              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan in ['dikirim', 'diterima'] &&
-              existing().dikirim_pada is timestamp &&
-              request.time >= existing().dikirim_pada + duration.value(48, 'h') &&
-              incoming().kurir == existing().kurir &&
-              incoming().nomor_resi == existing().nomor_resi &&
-              incoming().status_kirim == 'diterima' &&
+              get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'diterima' &&
+              existing().diterima_pada is timestamp &&
+              request.time >= existing().diterima_pada + duration.value(48, 'h') &&
+              incoming().status_kirim == 'selesai_otomatis' &&
               incoming().diff(existing()).affectedKeys().hasOnly(['status_kirim']) &&
               getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
             ) ||
+            // Pembeli mengonfirmasi barang sesuai (atau sistem auto-selesai saat pembeli memuat pesanan setelah >48 jam tiba)
             (
               get(/databases/$(database)/documents/orders/$(existing().id_order)).data.id_pembeli == request.auth.uid &&
               get(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan in ['dikirim', 'diterima'] &&
-              incoming().kurir == existing().kurir &&
-              incoming().nomor_resi == existing().nomor_resi &&
-              incoming().status_kirim == 'diterima' &&
+              (
+                incoming().status_kirim == 'diterima' ||
+                (
+                  incoming().status_kirim == 'selesai_otomatis' &&
+                  existing().diterima_pada is timestamp &&
+                  request.time >= existing().diterima_pada + duration.value(48, 'h')
+                )
+              ) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['status_kirim']) &&
               getAfter(/databases/$(database)/documents/orders/$(existing().id_order)).data.status_pesanan == 'selesai'
             )

@@ -128,6 +128,7 @@ export interface ShipmentDoc {
   status_kirim: string;
   foto_sebelum_kirim?: string[];
   dikirim_pada?: Timestamp;
+  diterima_pada?: Timestamp;
 }
 
 export interface DisputeDoc {

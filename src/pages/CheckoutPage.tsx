@@ -421,7 +421,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                 Escrow Guarantee
               </h3>
               <p className="text-xs sm:text-sm text-[#615751] leading-relaxed">
-                Dana simulasi Anda ditahan oleh loopstyle sampai barang diterima dengan baik sesuai deskripsi dan ukuran. Penjual baru menerima pencairan dana (setelah komisi 10%) setelah transaksi selesai.
+                Dana simulasi Anda ditahan oleh loopstyle sampai barang tiba dan Anda mengonfirmasi sesuai deskripsi. Setelah barang sampai, Anda memiliki waktu 2 hari (48 jam) untuk memeriksa barang; jika tidak ada konfirmasi atau keluhan setelah 2 hari, pembeli dianggap puas dan dana otomatis dicairkan ke penjual (dipotong komisi 10%).
               </p>
             </div>
           </div>

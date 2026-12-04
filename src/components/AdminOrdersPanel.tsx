@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  PackageCheck,
   RefreshCw,
   Star,
   Truck,
@@ -22,6 +23,12 @@ import {
   resolveDisputeByAdmin,
 } from '../services/adminOrderService';
 import { formatRupiah } from '../services/catalogService';
+import {
+  AUTO_COMPLETE_HOURS,
+  formatRemainingConfirmationWindow,
+  getShipmentArrivalMs,
+  markOrderArrivedAtBuyer,
+} from '../services/orderLifecycleService';
 import { StatusPesanan } from '../types/database';
 import { isSafeImageSrc } from '../utils/sanitize';
 import { AdminCancelOrderModal } from './AdminCancelOrderModal';
@@ -72,6 +79,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
   );
   const [resolvingDispute, setResolvingDispute] = useState(false);
   const [disputeError, setDisputeError] = useState<string | null>(null);
+  const [markingArrivedId, setMarkingArrivedId] = useState<string | null>(null);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -338,6 +346,45 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                         </button>
                       )}
 
+                      {order.status_pesanan === 'dikirim' && item.shipment && (
+                        <button
+                          type="button"
+                          disabled={markingArrivedId === order.id}
+                          onClick={async () => {
+                            setMarkingArrivedId(order.id);
+                            setErrorMsg(null);
+                            setCancelFeedback(null);
+                            try {
+                              await markOrderArrivedAtBuyer({
+                                actorUid: user.id,
+                                orderId: order.id,
+                                isAdmin: true,
+                              });
+                              setCancelFeedback(
+                                `Pesanan ${order.id} ditandai sudah sampai di pembeli. Batas konfirmasi 2 hari (48 jam) dimulai.`
+                              );
+                              await loadOrders();
+                            } catch (err) {
+                              setErrorMsg(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Gagal menandai paket sudah sampai.'
+                              );
+                            } finally {
+                              setMarkingArrivedId(null);
+                            }
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 text-xs font-medium border border-[#2C2623] text-[#2C2623] bg-[#FAF6EE] hover:bg-[#2C2623] hover:text-[#F5F0E6] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 self-start md:self-center cursor-pointer"
+                        >
+                          <PackageCheck className="w-3.5 h-3.5" />
+                          <span>
+                            {markingArrivedId === order.id
+                              ? 'Memproses...'
+                              : 'Tandai Sudah Sampai'}
+                          </span>
+                        </button>
+                      )}
+
                       {order.status_pesanan === 'sengketa' && item.dispute && (
                         <button
                           type="button"
@@ -345,7 +392,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                             setDisputeError(null);
                             setDisputeTarget(item);
                           }}
-                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors whitespace-nowrap shrink-0 self-start md:self-center cursor-pointer"
+                          className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 py-2 text-xs font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors whitespace-nowrap shrink-0 self-start md:self-center cursor-pointer"
                         >
                           <AlertTriangle className="w-3.5 h-3.5" />
                           <span>Tinjau Sengketa</span>
@@ -486,6 +533,38 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                                   <span className="text-[#615751]">Status Kirim:</span>{' '}
                                   {item.shipment.status_kirim}
                                 </p>
+                                {item.shipment.dikirim_pada &&
+                                  typeof item.shipment.dikirim_pada.toMillis ===
+                                    'function' && (
+                                    <p className="text-[#2C2623]">
+                                      <span className="text-[#615751]">
+                                        Dikirim pada:
+                                      </span>{' '}
+                                      {formatWaktuPesanan(
+                                        item.shipment.dikirim_pada.toMillis()
+                                      )}
+                                    </p>
+                                  )}
+                                {getShipmentArrivalMs(item.shipment) > 0 && (
+                                  <p className="text-[#2C2623]">
+                                    <span className="text-[#615751]">
+                                      Sampai di pembeli:
+                                    </span>{' '}
+                                    {formatWaktuPesanan(
+                                      getShipmentArrivalMs(item.shipment)
+                                    )}
+                                    {order.status_pesanan === 'diterima' && (
+                                      <span className="text-[#8B1E24] ml-1">
+                                        (Sisa batas 2 hari:{' '}
+                                        {formatRemainingConfirmationWindow(
+                                          getShipmentArrivalMs(item.shipment) +
+                                            AUTO_COMPLETE_HOURS * 3600 * 1000
+                                        )}
+                                        )
+                                      </span>
+                                    )}
+                                  </p>
+                                )}
                                 {item.shipment.foto_sebelum_kirim &&
                                   item.shipment.foto_sebelum_kirim.filter((s) =>
                                     isSafeImageSrc(s)
