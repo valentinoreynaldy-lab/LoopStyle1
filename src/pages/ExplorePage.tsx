@@ -380,7 +380,13 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                     <span>Kondisi {product.kondisi}/10</span>
                   </div>
                   <h2 className="font-display text-lg text-[#2C2623] leading-snug">
-                    {product.judul}
+                    <button
+                      type="button"
+                      onClick={() => onSelectProduct(product)}
+                      className="text-left hover:text-[#8B1E24] transition-colors cursor-pointer"
+                    >
+                      {product.judul}
+                    </button>
                   </h2>
                   <p className="text-base font-semibold text-[#8B1E24] tabular-nums">
                     {formatRupiah(product.harga)}

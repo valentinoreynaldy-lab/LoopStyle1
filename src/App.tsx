@@ -18,19 +18,36 @@ import { SellWithUsPage } from './pages/SellWithUsPage';
 import {
   CartItemWithProduct,
   fetchAndCleanUserCart,
+  reserveProductForDirectCheckout,
+  reserveProductInCart,
 } from './services/cartCheckoutService';
 import { testFirestoreConnection } from './services/firebase';
-import { ProductWithMeasurement } from './types/database';
+import { ProductWithMeasurement, UserDoc } from './types/database';
+
+type PendingAuthIntent =
+  | { type: 'buy_now'; product: ProductWithMeasurement }
+  | { type: 'add_to_cart'; product: ProductWithMeasurement }
+  | { type: 'checkout' }
+  | null;
 
 function AppShell() {
   const { user, authLoading } = useAuth();
   const [activeTab, setActiveTab] = useState<NavTab>('beranda');
   const [selectedProduct, setSelectedProduct] =
     useState<ProductWithMeasurement | null>(null);
+  const [detailFeedback, setDetailFeedback] = useState<string | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+
   const [showAdminCuration, setShowAdminCuration] = useState(false);
   const [checkoutItems, setCheckoutItems] = useState<
     CartItemWithProduct[] | null
   >(null);
+  const [checkoutMode, setCheckoutMode] = useState<'cart' | 'direct'>('cart');
+  const [directCheckoutProduct, setDirectCheckoutProduct] =
+    useState<ProductWithMeasurement | null>(null);
+
+  const [pendingIntent, setPendingIntent] = useState<PendingAuthIntent>(null);
+  const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
 
   const syncCartCount = useCallback(async () => {
@@ -59,14 +76,22 @@ function AppShell() {
   const handleSelectTab = (tab: NavTab) => {
     setActiveTab(tab);
     setSelectedProduct(null);
+    setDetailFeedback(null);
+    setDetailError(null);
     setShowAdminCuration(false);
     setCheckoutItems(null);
+    setDirectCheckoutProduct(null);
+    setPendingIntent(null);
+    setAuthNotice(null);
   };
 
   const handleOpenProduct = (product: ProductWithMeasurement) => {
     setSelectedProduct(product);
+    setDetailFeedback(null);
+    setDetailError(null);
     setShowAdminCuration(false);
     setCheckoutItems(null);
+    setDirectCheckoutProduct(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -74,7 +99,111 @@ function AppShell() {
     setShowAdminCuration(true);
     setSelectedProduct(null);
     setCheckoutItems(null);
+    setDirectCheckoutProduct(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleRequireAuthFromProduct = (
+    product: ProductWithMeasurement,
+    intentType: 'buy_now' | 'add_to_cart'
+  ) => {
+    setPendingIntent({ type: intentType, product });
+    setAuthNotice('Masuk dulu untuk melanjutkan pembelian.');
+    setSelectedProduct(null);
+    setDetailFeedback(null);
+    setDetailError(null);
+    setShowAdminCuration(false);
+    setCheckoutItems(null);
+    setDirectCheckoutProduct(null);
+    setActiveTab('akun');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleRequireAuthFromCart = () => {
+    setPendingIntent({ type: 'checkout' });
+    setAuthNotice('Masuk dulu untuk melanjutkan pembelian.');
+    setSelectedProduct(null);
+    setShowAdminCuration(false);
+    setCheckoutItems(null);
+    setDirectCheckoutProduct(null);
+    setActiveTab('akun');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleProceedDirectCheckout = (
+    product: ProductWithMeasurement,
+    item: CartItemWithProduct
+  ) => {
+    setDirectCheckoutProduct(product);
+    setCheckoutMode('direct');
+    setCheckoutItems([item]);
+    setSelectedProduct(null);
+    setDetailFeedback(null);
+    setDetailError(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAuthSuccess = async (loggedInUser: UserDoc) => {
+    setAuthNotice(null);
+    const intent = pendingIntent;
+    if (!intent) return;
+    setPendingIntent(null);
+
+    if (intent.type === 'buy_now') {
+      try {
+        const reservedItem = await reserveProductForDirectCheckout(
+          loggedInUser.id,
+          intent.product.id
+        );
+        handleProceedDirectCheckout(intent.product, reservedItem);
+      } catch (err) {
+        setSelectedProduct(intent.product);
+        setDetailFeedback(null);
+        setDetailError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal melanjutkan pembelian produk ini.'
+        );
+      }
+      return;
+    }
+
+    if (intent.type === 'add_to_cart') {
+      try {
+        await reserveProductInCart(loggedInUser.id, intent.product.id);
+        await syncCartCount();
+        setSelectedProduct(intent.product);
+        setDetailFeedback(
+          'Produk berhasil direservasi selama 15 menit dan ditambahkan ke keranjang.'
+        );
+        setDetailError(null);
+      } catch (err) {
+        setSelectedProduct(intent.product);
+        setDetailFeedback(null);
+        setDetailError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menambahkan produk ke keranjang.'
+        );
+      }
+      return;
+    }
+
+    if (intent.type === 'checkout') {
+      try {
+        const res = await fetchAndCleanUserCart(loggedInUser.id);
+        setCartCount(res.items.length);
+        if (res.items.length > 0) {
+          setCheckoutMode('cart');
+          setDirectCheckoutProduct(null);
+          setCheckoutItems(res.items);
+          return;
+        }
+      } catch {
+        // Arahkan tetap ke halaman keranjang
+      }
+      setActiveTab('keranjang');
+    }
   };
 
   const renderPage = () => {
@@ -82,9 +211,20 @@ function AppShell() {
       return (
         <ProductDetailPage
           product={selectedProduct}
-          onBack={() => setSelectedProduct(null)}
-          onRequireAuth={() => handleSelectTab('akun')}
+          initialFeedback={detailFeedback}
+          initialError={detailError}
+          onBack={() => {
+            setSelectedProduct(null);
+            setDetailFeedback(null);
+            setDetailError(null);
+          }}
+          onRequireAuth={(intent) =>
+            handleRequireAuthFromProduct(selectedProduct, intent)
+          }
           onOpenCart={() => handleSelectTab('keranjang')}
+          onProceedDirectCheckout={(item) =>
+            handleProceedDirectCheckout(selectedProduct, item)
+          }
           onCartChanged={syncCartCount}
         />
       );
@@ -98,8 +238,19 @@ function AppShell() {
       return (
         <CheckoutPage
           items={checkoutItems}
+          checkoutMode={checkoutMode}
           onBackToCart={() => handleSelectTab('keranjang')}
-          onCartUpdated={(nextCount) => setCartCount(nextCount)}
+          onBackFromDirect={() => {
+            const returnProd = directCheckoutProduct;
+            setCheckoutItems(null);
+            setDirectCheckoutProduct(null);
+            if (returnProd) {
+              setSelectedProduct(returnProd);
+              setDetailFeedback(null);
+              setDetailError(null);
+            }
+          }}
+          onCartUpdated={syncCartCount}
           onNavigateAccount={() => handleSelectTab('akun')}
         />
       );
@@ -109,6 +260,7 @@ function AppShell() {
       return (
         <HomePage
           onNavigateSell={() => handleSelectTab('sell')}
+          onSelectProduct={handleOpenProduct}
           onProductMutated={syncCartCount}
         />
       );
@@ -136,9 +288,11 @@ function AppShell() {
     if (activeTab === 'keranjang') {
       return (
         <CartPage
-          onRequireAuth={() => handleSelectTab('akun')}
+          onRequireAuth={handleRequireAuthFromCart}
           onExplore={() => handleSelectTab('koleksi')}
           onProceedToCheckout={(items) => {
+            setCheckoutMode('cart');
+            setDirectCheckoutProduct(null);
             setCheckoutItems(items);
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
@@ -149,6 +303,8 @@ function AppShell() {
 
     return (
       <AccountPage
+        authNotice={authNotice}
+        onAuthSuccess={handleAuthSuccess}
         onNavigateSell={() => handleSelectTab('sell')}
         onNavigateAdminCuration={handleOpenAdminCuration}
         onProductMutated={syncCartCount}

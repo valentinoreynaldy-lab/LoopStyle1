@@ -4,7 +4,6 @@ import {
   AdminDeleteProductModal,
   AdminDeleteTarget,
 } from '../components/AdminDeleteProductModal';
-import { ProductDetailModal } from '../components/ProductDetailModal';
 import { ProductVisual } from '../components/ProductVisual';
 import { useAuth } from '../contexts/AuthContext';
 import {
@@ -20,6 +19,7 @@ import { ProductWithMeasurement } from '../types/database';
 
 interface HomePageProps {
   onNavigateSell: () => void;
+  onSelectProduct: (product: ProductWithMeasurement) => void;
   onProductMutated?: () => void;
 }
 
@@ -28,6 +28,7 @@ interface HomePageProps {
  */
 export const HomePage: React.FC<HomePageProps> = ({
   onNavigateSell,
+  onSelectProduct,
   onProductMutated,
 }) => {
   const { user, authLoading } = useAuth();
@@ -37,8 +38,6 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [adminFeedback, setAdminFeedback] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
-  const [selectedProduct, setSelectedProduct] =
-    useState<ProductWithMeasurement | null>(null);
   const [heroImgError, setHeroImgError] = useState(false);
 
   const isAdmin = !authLoading && user?.peran === 'admin';
@@ -102,9 +101,6 @@ export const HomePage: React.FC<HomePageProps> = ({
         alasan,
       });
       setProducts((prev) => prev.filter((p) => p.id !== deleteTarget.id));
-      if (selectedProduct?.id === deleteTarget.id) {
-        setSelectedProduct(null);
-      }
       setAdminFeedback(
         `Produk "${deleteTarget.judul}" berhasil dihapus permanen dan dicatat di activity_logs.`
       );
@@ -348,23 +344,33 @@ export const HomePage: React.FC<HomePageProps> = ({
                 className="group border border-[#E2D8C8] bg-[#FAF6EE] flex flex-col justify-between transition-transform duration-200 ease-out hover:-translate-y-0.5"
               >
                 <div>
-                  <ProductVisual
-                    foto={product.foto[0] || 'svg:scarf'}
-                    judul={product.judul}
-                    kategori={product.kategori}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => onSelectProduct(product)}
+                    className="w-full text-left block cursor-pointer"
+                  >
+                    <ProductVisual
+                      foto={product.foto[0] || 'svg:scarf'}
+                      judul={product.judul}
+                      kategori={product.kategori}
+                    />
+                  </button>
 
                   <div className="p-5 space-y-2.5">
                     <div className="text-xs text-[#615751] flex items-center gap-1.5">
                       <span>{product.kategori}</span>
                       <span aria-hidden="true">·</span>
                       <span>Kondisi {product.kondisi}/10</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{product.status_produk}</span>
                     </div>
 
                     <h3 className="font-display text-lg text-[#2C2623] leading-snug">
-                      {product.judul}
+                      <button
+                        type="button"
+                        onClick={() => onSelectProduct(product)}
+                        className="text-left hover:text-[#8B1E24] transition-colors cursor-pointer"
+                      >
+                        {product.judul}
+                      </button>
                     </h3>
 
                     <p className="text-base font-semibold text-[#8B1E24] tabular-nums">
@@ -389,10 +395,10 @@ export const HomePage: React.FC<HomePageProps> = ({
                 <div className="px-5 pb-5 pt-1 space-y-2">
                   <button
                     type="button"
-                    onClick={() => setSelectedProduct(product)}
+                    onClick={() => onSelectProduct(product)}
                     className="w-full py-2.5 text-xs font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] transition-colors cursor-pointer"
                   >
-                    Lihat Detail Ukuran
+                    Lihat Detail Produk
                   </button>
 
                   {/* Tombol Hapus Produk hanya dirender untuk Admin */}
@@ -430,11 +436,6 @@ export const HomePage: React.FC<HomePageProps> = ({
           </div>
         )}
       </section>
-
-      <ProductDetailModal
-        product={selectedProduct}
-        onClose={() => setSelectedProduct(null)}
-      />
 
       {isAdmin && (
         <AdminDeleteProductModal

@@ -1,34 +1,51 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, CheckCircle2, ShoppingBag, Trash2 } from 'lucide-react';
+import { doc, getDoc } from 'firebase/firestore';
 import { AdminDeleteProductModal } from '../components/AdminDeleteProductModal';
 import { ProductVisual } from '../components/ProductVisual';
 import { useAuth } from '../contexts/AuthContext';
-import { reserveProductInCart } from '../services/cartCheckoutService';
+import {
+  CartItemWithProduct,
+  reserveProductForDirectCheckout,
+  reserveProductInCart,
+} from '../services/cartCheckoutService';
 import { formatRupiah } from '../services/catalogService';
+import { db } from '../services/firebase';
 import {
   deleteProductByAdmin,
   isProductInRunningTransactionAdmin,
 } from '../services/productService';
-import { ProductWithMeasurement } from '../types/database';
+import {
+  COLLECTIONS,
+  ProductDoc,
+  ProductWithMeasurement,
+} from '../types/database';
 import { isSafeImageSrc } from '../utils/sanitize';
 
 interface ProductDetailPageProps {
   product: ProductWithMeasurement;
+  initialFeedback?: string | null;
+  initialError?: string | null;
   onBack: () => void;
-  onRequireAuth: () => void;
+  onRequireAuth: (intent: 'buy_now' | 'add_to_cart') => void;
   onOpenCart: () => void;
+  onProceedDirectCheckout: (item: CartItemWithProduct) => void;
   onCartChanged: () => void;
 }
 
 /**
- * Halaman Detail Produk: menampilkan galeri beberapa foto, tabel ukuran aktual (cm),
- * catatan kurator, tanda Verified by Curator, dan tombol Tambah ke Keranjang (reservasi 15 menit).
+ * Halaman Detail Produk: menampilkan galeri foto, tabel ukuran aktual (cm),
+ * catatan kurator, badge Verified by Curator, tombol Beli Sekarang (langsung checkout),
+ * dan Tambah ke Keranjang (reservasi 15 menit).
  */
 export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   product,
+  initialFeedback = null,
+  initialError = null,
   onBack,
   onRequireAuth,
   onOpenCart,
+  onProceedDirectCheckout,
   onCartChanged,
 }) => {
   const { user, authLoading } = useAuth();
@@ -37,15 +54,60 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
   const [activePhotoIndex, setActivePhotoIndex] = useState(0);
   const [currentStatus, setCurrentStatus] = useState(product.status_produk);
+  const [reservedBy, setReservedBy] = useState(product.id_pereservasi || '');
+  const [reservedUntilMs, setReservedUntilMs] = useState<number>(
+    product.reservasi_hingga ? product.reservasi_hingga.toMillis() : 0
+  );
+  const [productMissing, setProductMissing] = useState(false);
+
+  const [buyingNow, setBuyingNow] = useState(false);
   const [addingCart, setAddingCart] = useState(false);
-  const [cartFeedback, setCartFeedback] = useState<string | null>(null);
-  const [cartError, setCartError] = useState<string | null>(null);
+  const [cartFeedback, setCartFeedback] = useState<string | null>(
+    initialFeedback
+  );
+  const [cartError, setCartError] = useState<string | null>(initialError);
 
   const isAdmin = !authLoading && user?.peran === 'admin';
   const [inRunningTransaction, setInRunningTransaction] = useState(false);
   const [showAdminDeleteModal, setShowAdminDeleteModal] = useState(false);
   const [adminDeleting, setAdminDeleting] = useState(false);
   const [adminDeleteError, setAdminDeleteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setCartFeedback(initialFeedback);
+  }, [initialFeedback]);
+
+  useEffect(() => {
+    setCartError(initialError);
+  }, [initialError]);
+
+  // Sinkronkan status produk terbaru untuk mendeteksi reservasi aktif oleh pembeli lain
+  useEffect(() => {
+    let active = true;
+    const syncLatestStatus = async () => {
+      try {
+        const snap = await getDoc(doc(db, COLLECTIONS.PRODUCTS, product.id));
+        if (!active) return;
+        if (!snap.exists()) {
+          setProductMissing(true);
+          return;
+        }
+        const latest = snap.data() as ProductDoc;
+        setCurrentStatus(latest.status_produk);
+        setReservedBy(latest.id_pereservasi || '');
+        setReservedUntilMs(
+          latest.reservasi_hingga ? latest.reservasi_hingga.toMillis() : 0
+        );
+      } catch {
+        // Tamu belum login ditolak membaca status non-aktif oleh Firestore Rules; abaikan dengan aman
+      }
+    };
+
+    syncLatestStatus();
+    return () => {
+      active = false;
+    };
+  }, [product.id, user?.id]);
 
   useEffect(() => {
     let active = true;
@@ -58,7 +120,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
         if (active) setInRunningTransaction(locked);
       })
       .catch(() => {
-        // Biarkan pengecekan server/service berjalan saat konfirmasi
+        // Pengecekan ulang tetap berjalan saat konfirmasi hapus
       });
     return () => {
       active = false;
@@ -67,12 +129,65 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
 
   const measurement = product.measurement;
   const activePhoto = photos[activePhotoIndex] || photos[0];
-  const isVerifiedCurated = currentStatus === 'aktif' || currentStatus === 'direservasi';
+  const isVerifiedCurated =
+    currentStatus === 'aktif' || currentStatus === 'direservasi';
   const isOwnProduct = Boolean(user && user.id === product.id_penjual);
+
+  const nowMs = Date.now();
+  const reservationAlive =
+    currentStatus === 'direservasi' &&
+    (reservedUntilMs === 0 || reservedUntilMs > nowMs);
+  const isReservedByOther = Boolean(
+    reservationAlive && (!user || reservedBy !== user.id)
+  );
+
+  const isPurchaseDisabled =
+    productMissing ||
+    buyingNow ||
+    addingCart ||
+    isOwnProduct ||
+    isReservedByOther ||
+    currentStatus === 'terjual' ||
+    currentStatus === 'menunggu_kurasi' ||
+    currentStatus === 'ditolak';
+
+  const handleBuyNow = async () => {
+    if (!user) {
+      onRequireAuth('buy_now');
+      return;
+    }
+
+    setBuyingNow(true);
+    setCartFeedback(null);
+    setCartError(null);
+    try {
+      const reservedItem = await reserveProductForDirectCheckout(
+        user.id,
+        product.id
+      );
+      setCurrentStatus('direservasi');
+      setReservedBy(user.id);
+      setReservedUntilMs(reservedItem.expiresAtMs);
+      onProceedDirectCheckout(reservedItem);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Gagal memulai checkout langsung.';
+      setCartError(msg);
+      if (msg.toLowerCase().includes('sedang dalam transaksi')) {
+        setCurrentStatus('direservasi');
+        setReservedBy('pembeli_lain');
+        setReservedUntilMs(Date.now() + 15 * 60 * 1000);
+      }
+    } finally {
+      setBuyingNow(false);
+    }
+  };
 
   const handleAddToCart = async () => {
     if (!user) {
-      onRequireAuth();
+      onRequireAuth('add_to_cart');
       return;
     }
 
@@ -82,16 +197,23 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
     try {
       await reserveProductInCart(user.id, product.id);
       setCurrentStatus('direservasi');
+      setReservedBy(user.id);
+      setReservedUntilMs(Date.now() + 15 * 60 * 1000);
       onCartChanged();
       setCartFeedback(
         'Produk berhasil direservasi selama 15 menit dan ditambahkan ke keranjang.'
       );
     } catch (err) {
-      setCartError(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Gagal menambahkan produk ke keranjang.'
-      );
+          : 'Gagal menambahkan produk ke keranjang.';
+      setCartError(msg);
+      if (msg.toLowerCase().includes('direservasi pembeli lain')) {
+        setCurrentStatus('direservasi');
+        setReservedBy('pembeli_lain');
+        setReservedUntilMs(Date.now() + 15 * 60 * 1000);
+      }
     } finally {
       setAddingCart(false);
     }
@@ -275,6 +397,24 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
               </div>
             )}
 
+            {isReservedByOther && (
+              <div
+                role="status"
+                className="border border-[#8B1E24] bg-[#FAF6EE] p-3.5 text-sm text-[#8B1E24] font-medium"
+              >
+                Sedang dalam transaksi — produk ini sedang direservasi oleh pembeli lain selama 15 menit.
+              </div>
+            )}
+
+            {productMissing && (
+              <div
+                role="alert"
+                className="border border-[#8B1E24] bg-[#FAF6EE] p-3 text-sm text-[#8B1E24]"
+              >
+                Produk ini sudah tidak tersedia di katalog.
+              </div>
+            )}
+
             {cartFeedback && (
               <div className="border border-[#2C2623] bg-[#FAF6EE] p-3.5 text-sm text-[#2C2623] flex flex-wrap items-center justify-between gap-3">
                 <span>{cartFeedback}</span>
@@ -300,25 +440,34 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             <div className="flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                disabled={
-                  addingCart ||
-                  isOwnProduct ||
-                  currentStatus === 'terjual' ||
-                  currentStatus === 'menunggu_kurasi' ||
-                  currentStatus === 'ditolak'
-                }
+                disabled={isPurchaseDisabled}
+                onClick={handleBuyNow}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-7 py-3.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              >
+                <span>
+                  {buyingNow
+                    ? 'Memproses...'
+                    : isReservedByOther
+                      ? 'Sedang dalam transaksi'
+                      : isOwnProduct
+                        ? 'Produk Milik Anda'
+                        : 'Beli Sekarang'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isPurchaseDisabled}
                 onClick={handleAddToCart}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-8 py-3.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3.5 text-sm font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
                 <ShoppingBag className="w-4 h-4" />
                 <span>
                   {addingCart
                     ? 'Mereservasi...'
-                    : isOwnProduct
-                      ? 'Produk Milik Anda'
-                      : !user
-                        ? 'Masuk untuk Tambah ke Keranjang'
-                        : 'Tambah ke Keranjang'}
+                    : isReservedByOther
+                      ? 'Sedang dalam transaksi'
+                      : 'Tambah ke Keranjang'}
                 </span>
               </button>
 
@@ -326,7 +475,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                 <button
                   type="button"
                   onClick={onOpenCart}
-                  className="w-full sm:w-auto px-6 py-3.5 text-sm font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] transition-colors cursor-pointer"
+                  className="w-full sm:w-auto px-5 py-3.5 text-sm font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors cursor-pointer"
                 >
                   Lihat Keranjang
                 </button>

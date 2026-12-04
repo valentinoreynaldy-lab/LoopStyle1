@@ -114,7 +114,11 @@ export async function reserveProductInCart(
 
       tx.set(logRef, {
         siapa: buyerUid,
-        aksi: `Reservasi produk ${product.judul} ke keranjang (15 menit)`,
+        aksi: `Reservasi produk ${product.judul} ke keranjang (15 menit)`.slice(
+          0,
+          200
+        ),
+        id_produk: productId,
         status_lama: product.status_produk,
         status_baru: 'direservasi',
         waktu: serverTimestamp(),
@@ -130,6 +134,114 @@ export async function reserveProductInCart(
       `${COLLECTIONS.PRODUCTS}/${productId}`
     );
   }
+}
+
+/**
+ * Mereservasi 1 produk secara atomik selama 15 menit untuk alur "Beli Sekarang"
+ * (langsung ke checkout tanpa menambahkan produk ke daftar keranjang).
+ */
+export async function reserveProductForDirectCheckout(
+  buyerUid: string,
+  productId: string
+): Promise<CartItemWithProduct> {
+  const productRef = doc(db, COLLECTIONS.PRODUCTS, productId);
+  const logRef = doc(
+    db,
+    COLLECTIONS.ACTIVITY_LOGS,
+    `log_buynow_${productId}_${Date.now()}`
+  );
+
+  let reservedItem: CartItemWithProduct | null = null;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const productSnap = await tx.get(productRef);
+      if (!productSnap.exists()) {
+        throw new Error('Produk tidak ditemukan.');
+      }
+
+      const product = productSnap.data() as ProductDoc;
+
+      if (product.id_penjual === buyerUid) {
+        throw new Error(
+          'Anda tidak boleh membeli atau mereservasi produk milik Anda sendiri.'
+        );
+      }
+
+      const nowMs = Date.now();
+      const expiryMs = product.reservasi_hingga
+        ? product.reservasi_hingga.toMillis()
+        : 0;
+      const isExpiredReservation =
+        product.status_produk === 'direservasi' &&
+        expiryMs > 0 &&
+        expiryMs <= nowMs;
+
+      if (product.status_produk === 'direservasi' && !isExpiredReservation) {
+        if (product.id_pereservasi !== buyerUid) {
+          throw new Error(
+            'Sedang dalam transaksi oleh pembeli lain.'
+          );
+        }
+      } else if (product.status_produk !== 'aktif' && !isExpiredReservation) {
+        throw new Error(
+          'Produk tidak tersedia untuk dibeli karena statusnya bukan aktif.'
+        );
+      }
+
+      const nextExpiryMs = nowMs + RESERVATION_MS;
+      const nextExpiry = Timestamp.fromMillis(nextExpiryMs);
+
+      tx.update(productRef, {
+        status_produk: 'direservasi',
+        id_pereservasi: buyerUid,
+        reservasi_hingga: nextExpiry,
+      });
+
+      tx.set(logRef, {
+        siapa: buyerUid,
+        aksi: `Reservasi langsung Beli Sekarang: ${product.judul}`.slice(
+          0,
+          200
+        ),
+        id_produk: productId,
+        status_lama: product.status_produk,
+        status_baru: 'direservasi',
+        waktu: serverTimestamp(),
+      });
+
+      reservedItem = {
+        cartId: `${buyerUid}_${productId}`,
+        cart: {
+          id_pengguna: buyerUid,
+          id_produk: productId,
+          waktu_reservasi: Timestamp.now(),
+        },
+        product: {
+          ...product,
+          status_produk: 'direservasi',
+          id_pereservasi: buyerUid,
+          reservasi_hingga: nextExpiry,
+        },
+        expiresAtMs: nextExpiryMs,
+      };
+    });
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes('permission')) {
+      throw error;
+    }
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `${COLLECTIONS.PRODUCTS}/${productId}`
+    );
+  }
+
+  if (!reservedItem) {
+    throw new Error('Gagal memulai reservasi produk untuk checkout.');
+  }
+
+  return reservedItem;
 }
 
 /**

@@ -16,8 +16,10 @@ import { OrderDoc } from '../types/database';
 
 interface CheckoutPageProps {
   items: CartItemWithProduct[];
+  checkoutMode?: 'cart' | 'direct';
   onBackToCart: () => void;
-  onCartUpdated: (nextCount: number) => void;
+  onBackFromDirect?: () => void;
+  onCartUpdated: () => void;
   onNavigateAccount: () => void;
 }
 
@@ -34,7 +36,9 @@ function formatCountdown(remainingMs: number): string {
  */
 export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   items,
+  checkoutMode = 'cart',
   onBackToCart,
+  onBackFromDirect,
   onCartUpdated,
   onNavigateAccount,
 }) => {
@@ -78,7 +82,9 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
     setErrorMsg(null);
     if (isExpired) {
       setErrorMsg(
-        'Waktu reservasi 15 menit telah habis. Kembali ke Keranjang untuk mereservasi ulang.'
+        checkoutMode === 'direct'
+          ? 'Waktu reservasi 15 menit telah habis. Kembali ke Detail Produk untuk mereservasi ulang.'
+          : 'Waktu reservasi 15 menit telah habis. Kembali ke Keranjang untuk mereservasi ulang.'
       );
       return;
     }
@@ -93,7 +99,7 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         metodePembayaran,
       });
       setCreatedOrders(orders);
-      onCartUpdated(0);
+      onCartUpdated();
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Gagal memproses checkout.'
@@ -179,11 +185,19 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
         <div className="space-y-1.5">
           <button
             type="button"
-            onClick={onBackToCart}
+            onClick={
+              checkoutMode === 'direct' && onBackFromDirect
+                ? onBackFromDirect
+                : onBackToCart
+            }
             className="inline-flex items-center gap-2 text-xs font-medium text-[#615751] hover:text-[#2C2623] transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Kembali ke Keranjang</span>
+            <span>
+              {checkoutMode === 'direct'
+                ? 'Kembali ke Detail Produk'
+                : 'Kembali ke Keranjang'}
+            </span>
           </button>
           <h1 className="font-display text-3xl sm:text-4xl text-[#2C2623]">
             Checkout Pesanan

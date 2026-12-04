@@ -19,9 +19,11 @@ import {
   deleteProductByAdmin,
   fetchAllRunningOrderProductIdsAdmin,
 } from '../services/productService';
-import { OrderDoc, ProductDoc } from '../types/database';
+import { OrderDoc, ProductDoc, UserDoc } from '../types/database';
 
 interface AccountPageProps {
+  authNotice?: string | null;
+  onAuthSuccess?: (loggedInUser: UserDoc) => void | Promise<void>;
   onNavigateSell: () => void;
   onNavigateAdminCuration?: () => void;
   onProductMutated?: () => void;
@@ -34,6 +36,8 @@ type AuthMode = 'masuk' | 'daftar';
  * atau ringkasan akun, tombol Keluar, dan verifikasi aturan akses saat sudah login.
  */
 export const AccountPage: React.FC<AccountPageProps> = ({
+  authNotice = null,
+  onAuthSuccess,
   onNavigateSell,
   onNavigateAdminCuration,
   onProductMutated,
@@ -143,14 +147,15 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
     setSubmitting(true);
     try {
+      let authenticatedUser: UserDoc;
       if (mode === 'daftar') {
-        const newProfile = await registerBuyerAccount(nama, email, password);
-        setUserProfile(newProfile);
+        authenticatedUser = await registerBuyerAccount(nama, email, password);
       } else {
-        const loggedInProfile = await loginWithEmailPassword(email, password);
-        setUserProfile(loggedInProfile);
+        authenticatedUser = await loginWithEmailPassword(email, password);
       }
+      setUserProfile(authenticatedUser);
       setPassword('');
+      await onAuthSuccess?.(authenticatedUser);
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Terjadi kesalahan autentikasi.';
@@ -225,6 +230,15 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 : 'Akun baru otomatis terdaftar sebagai Pembeli. Peran Admin hanya ditetapkan lewat database.'}
             </p>
           </div>
+
+          {authNotice && (
+            <div
+              role="status"
+              className="border border-[#8B1E24] bg-[#F5F0E6] p-3.5 text-sm text-[#8B1E24] font-medium"
+            >
+              {authNotice}
+            </div>
+          )}
 
           <div
             role="tablist"

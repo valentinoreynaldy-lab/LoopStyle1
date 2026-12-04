@@ -246,10 +246,11 @@ service cloud.firestore {
       allow delete: if isValidId(userId) && isAdmin();
     }
 
-    // 2. products (aktif publik; direservasi terbaca saat pengecekan; penjual kelola miliknya; admin semua)
+    // 2. products (baca publik HANYA untuk status aktif; direservasi hanya terbaca setelah login; penjual kelola miliknya; admin semua)
     match /products/{productId} {
       allow get: if isValidId(productId) && (
-        existing().status_produk in ['aktif', 'direservasi'] ||
+        existing().status_produk == 'aktif' ||
+        (isSignedIn() && existing().status_produk == 'direservasi') ||
         (isSignedIn() && existing().id_penjual == request.auth.uid) ||
         isAdmin()
       );
