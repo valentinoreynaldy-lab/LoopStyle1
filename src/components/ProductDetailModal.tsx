@@ -2,6 +2,10 @@ import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { formatRupiah } from '../services/catalogService';
 import { ProductWithMeasurement } from '../types/database';
+import {
+  getMeasurementSpec,
+  getVisibleMeasurementRows,
+} from '../utils/measurementSpec';
 import { ProductVisual } from './ProductVisual';
 
 interface ProductDetailModalProps {
@@ -28,6 +32,10 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
   if (!product) return null;
 
   const measurement = product.measurement;
+  const measurementSpec = getMeasurementSpec(product.kategori);
+  const visibleRows = measurement
+    ? getVisibleMeasurementRows(product.kategori, measurement)
+    : [];
 
   return (
     <div
@@ -91,30 +99,28 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
             </div>
           </div>
 
-          {measurement && (
+          {measurement && visibleRows.length > 0 && (
             <div className="border-t border-[#E2D8C8] pt-5 space-y-3">
               <h3 className="font-display text-lg text-[#2C2623]">
-                Ukuran & Catatan Kondisi
+                {measurementSpec.heading}
               </h3>
-              <div className="grid grid-cols-3 gap-4 border border-[#E2D8C8] bg-[#FAF6EE] p-4">
-                <div>
-                  <p className="text-xs text-[#615751]">Dada / Lebar</p>
-                  <p className="text-base font-semibold text-[#2C2623] tabular-nums mt-0.5">
-                    {measurement.dada_cm} cm
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-[#615751]">Panjang</p>
-                  <p className="text-base font-semibold text-[#2C2623] tabular-nums mt-0.5">
-                    {measurement.panjang_cm} cm
-                  </p>
-                </div>
-                <div>
-                  <p className="text-xs text-[#615751]">Bahu / Sisi</p>
-                  <p className="text-base font-semibold text-[#2C2623] tabular-nums mt-0.5">
-                    {measurement.bahu_cm} cm
-                  </p>
-                </div>
+              <div
+                className={`grid gap-4 border border-[#E2D8C8] bg-[#FAF6EE] p-4 ${
+                  visibleRows.length === 1
+                    ? 'grid-cols-1'
+                    : visibleRows.length === 2
+                      ? 'grid-cols-2'
+                      : 'grid-cols-1 sm:grid-cols-3'
+                }`}
+              >
+                {visibleRows.map((row) => (
+                  <div key={row.key}>
+                    <p className="text-xs text-[#615751]">{row.label}</p>
+                    <p className="text-base font-semibold text-[#2C2623] tabular-nums mt-0.5">
+                      {row.formattedValue}
+                    </p>
+                  </div>
+                ))}
               </div>
               <p className="text-sm text-[#615751] leading-relaxed">
                 Catatan: {measurement.catatan}

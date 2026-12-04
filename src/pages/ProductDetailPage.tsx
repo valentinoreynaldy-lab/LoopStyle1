@@ -36,6 +36,10 @@ import {
   ProductDoc,
   ProductWithMeasurement,
 } from '../types/database';
+import {
+  getMeasurementSpec,
+  getVisibleMeasurementRows,
+} from '../utils/measurementSpec';
 import { isSafeImageSrc } from '../utils/sanitize';
 
 interface ProductDetailPageProps {
@@ -166,6 +170,10 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   }, [isAdmin, product.id]);
 
   const measurement = product.measurement;
+  const measurementSpec = getMeasurementSpec(product.kategori);
+  const visibleMeasurementRows = measurement
+    ? getVisibleMeasurementRows(product.kategori, measurement)
+    : [];
   const activePhoto = photos[activePhotoIndex] || photos[0];
   const isVerifiedCurated =
     currentStatus === 'aktif' || currentStatus === 'direservasi';
@@ -453,11 +461,11 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             </p>
           </div>
 
-          {/* Tabel Ukuran Aktual (cm) */}
-          {measurement && (
+          {/* Tabel Ukuran Aktual sesuai Kategori */}
+          {measurement && visibleMeasurementRows.length > 0 && (
             <div className="space-y-3">
               <h2 className="text-xs tracking-wider uppercase text-[#615751]">
-                Tabel Ukuran Aktual (cm)
+                {measurementSpec.heading}
               </h2>
               <div className="border border-[#E2D8C8] bg-[#FAF6EE] overflow-hidden">
                 <table className="w-full text-sm text-left">
@@ -470,33 +478,21 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2D8C8]">
-                    <tr>
-                      <td className="py-2.5 px-4 text-[#2C2623]">
-                        Lingkar / Lebar Dada
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-medium text-[#2C2623] tabular-nums">
-                        {measurement.dada_cm} cm
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 px-4 text-[#2C2623]">Panjang</td>
-                      <td className="py-2.5 px-4 text-right font-medium text-[#2C2623] tabular-nums">
-                        {measurement.panjang_cm} cm
-                      </td>
-                    </tr>
-                    <tr>
-                      <td className="py-2.5 px-4 text-[#2C2623]">
-                        Lebar Bahu / Sisi
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-medium text-[#2C2623] tabular-nums">
-                        {measurement.bahu_cm} cm
-                      </td>
-                    </tr>
+                    {visibleMeasurementRows.map((row) => (
+                      <tr key={row.key}>
+                        <td className="py-2.5 px-4 text-[#2C2623]">
+                          {row.label}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-medium text-[#2C2623] tabular-nums">
+                          {row.formattedValue}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
               <p className="text-xs text-[#615751] leading-relaxed">
-                Catatan kondisi & ukuran: {measurement.catatan}
+                Catatan kondisi &amp; ukuran: {measurement.catatan}
               </p>
             </div>
           )}

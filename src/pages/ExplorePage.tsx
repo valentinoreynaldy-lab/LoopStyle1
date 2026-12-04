@@ -18,6 +18,10 @@ import {
   SellerCardMeta,
 } from '../services/storeProfileService';
 import { ProductWithMeasurement } from '../types/database';
+import {
+  isUpperBodyCategory,
+  normalizeCategory,
+} from '../utils/measurementSpec';
 import { ALLOWED_CATEGORIES, sanitizeText } from '../utils/sanitize';
 
 interface ExplorePageProps {
@@ -58,6 +62,24 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   const [sizeFilter, setSizeFilter] = useState<SizeFilter>('semua');
   const [conditionFilter, setConditionFilter] =
     useState<ConditionFilter>('semua');
+
+  const sizeFilterMode = useMemo(() => {
+    if (categoryFilter === 'Bawahan') return 'bottom' as const;
+    if (categoryFilter === 'Sepatu') return 'shoe' as const;
+    if (
+      categoryFilter === 'Tas' ||
+      categoryFilter === 'Topi' ||
+      categoryFilter === 'Aksesori'
+    ) {
+      return 'none' as const;
+    }
+    return 'upper' as const;
+  }, [categoryFilter]);
+
+  const handleCategoryChange = (nextCategory: string) => {
+    setCategoryFilter(nextCategory);
+    setSizeFilter('semua');
+  };
 
   const [sellerDirectory, setSellerDirectory] = useState<
     Map<string, SellerCardMeta>
@@ -142,7 +164,8 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
         if (!matchText) return false;
       }
 
-      if (categoryFilter !== 'Semua' && item.kategori !== categoryFilter) {
+      const itemCat = normalizeCategory(item.kategori);
+      if (categoryFilter !== 'Semua' && itemCat !== categoryFilter) {
         return false;
       }
 
@@ -158,11 +181,31 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       if (conditionFilter === '8plus' && item.kondisi < 8) return false;
       if (conditionFilter === '9plus' && item.kondisi < 9) return false;
 
-      if (sizeFilter !== 'semua') {
-        const chest = item.measurement?.dada_cm ?? 0;
-        if (sizeFilter === 'sm' && (chest <= 0 || chest > 104)) return false;
-        if (sizeFilter === 'l' && (chest < 105 || chest > 112)) return false;
-        if (sizeFilter === 'xl' && chest <= 112) return false;
+      if (sizeFilter !== 'semua' && sizeFilterMode !== 'none') {
+        const primaryMetric = item.measurement?.dada_cm ?? 0;
+        if (sizeFilterMode === 'upper') {
+          if (!isUpperBodyCategory(itemCat)) return false;
+          if (sizeFilter === 'sm' && (primaryMetric <= 0 || primaryMetric > 104))
+            return false;
+          if (
+            sizeFilter === 'l' &&
+            (primaryMetric < 105 || primaryMetric > 112)
+          )
+            return false;
+          if (sizeFilter === 'xl' && primaryMetric <= 112) return false;
+        } else if (sizeFilterMode === 'bottom') {
+          if (sizeFilter === 'sm' && (primaryMetric <= 0 || primaryMetric > 76))
+            return false;
+          if (sizeFilter === 'l' && (primaryMetric < 77 || primaryMetric > 86))
+            return false;
+          if (sizeFilter === 'xl' && primaryMetric <= 86) return false;
+        } else if (sizeFilterMode === 'shoe') {
+          if (sizeFilter === 'sm' && (primaryMetric <= 0 || primaryMetric > 38))
+            return false;
+          if (sizeFilter === 'l' && (primaryMetric < 39 || primaryMetric > 41))
+            return false;
+          if (sizeFilter === 'xl' && primaryMetric < 42) return false;
+        }
       }
 
       return true;
@@ -173,6 +216,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     categoryFilter,
     priceFilter,
     sizeFilter,
+    sizeFilterMode,
     conditionFilter,
   ]);
 
@@ -207,7 +251,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       <CategoryFilterBar
         categories={exploreCategories}
         selectedCategory={categoryFilter}
-        onSelectCategory={setCategoryFilter}
+        onSelectCategory={handleCategoryChange}
       />
 
       {/* Panel Pencarian & Filter */}
@@ -227,7 +271,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                 type="text"
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
-                placeholder="Cari jaket, blazer, sutra, rajut..."
+                placeholder="Cari jaket, celana, sepatu, tas, topi, rajut..."
                 className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
               />
             </div>
@@ -243,7 +287,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
             <select
               id="filter-kategori"
               value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
+              onChange={(e) => handleCategoryChange(e.target.value)}
               className="w-full min-h-[44px] px-3 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
             >
               <option value="Semua">Semua</option>
@@ -283,18 +327,45 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                 htmlFor="filter-ukuran"
                 className="block text-xs font-medium text-[#2C2623]"
               >
-                Ukuran Dada
+                {sizeFilterMode === 'bottom'
+                  ? 'Lingkar Pinggang'
+                  : sizeFilterMode === 'shoe'
+                    ? 'Ukuran Sepatu'
+                    : sizeFilterMode === 'none'
+                      ? 'Ukuran'
+                      : 'Ukuran Dada'}
               </label>
               <select
                 id="filter-ukuran"
                 value={sizeFilter}
+                disabled={sizeFilterMode === 'none'}
                 onChange={(e) => setSizeFilter(e.target.value as SizeFilter)}
-                className="w-full min-h-[44px] px-2.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                className="w-full min-h-[44px] px-2.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] disabled:opacity-60 focus:outline-none focus:border-[#8B1E24]"
               >
-                <option value="semua">Semua</option>
-                <option value="sm">S/M (≤104 cm)</option>
-                <option value="l">L (105-112 cm)</option>
-                <option value="xl">XL (&gt;112 cm)</option>
+                {sizeFilterMode === 'none' ? (
+                  <option value="semua">Semua Dimensi</option>
+                ) : sizeFilterMode === 'bottom' ? (
+                  <>
+                    <option value="semua">Semua</option>
+                    <option value="sm">S/M (≤76 cm)</option>
+                    <option value="l">L (77–86 cm)</option>
+                    <option value="xl">XL (&gt;86 cm)</option>
+                  </>
+                ) : sizeFilterMode === 'shoe' ? (
+                  <>
+                    <option value="semua">Semua</option>
+                    <option value="sm">EU ≤38</option>
+                    <option value="l">EU 39–41</option>
+                    <option value="xl">EU ≥42</option>
+                  </>
+                ) : (
+                  <>
+                    <option value="semua">Semua</option>
+                    <option value="sm">S/M (≤104 cm)</option>
+                    <option value="l">L (105-112 cm)</option>
+                    <option value="xl">XL (&gt;112 cm)</option>
+                  </>
+                )}
               </select>
             </div>
 

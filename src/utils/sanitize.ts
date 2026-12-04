@@ -7,12 +7,13 @@ export const MAX_PHOTO_COUNT = 5;
 
 export const ALLOWED_CATEGORIES = [
   'Luaran',
-  'Blazer',
   'Atasan',
   'Bawahan',
   'Rajutan',
   'Gaun',
-  'Alas Kaki',
+  'Sepatu',
+  'Tas',
+  'Topi',
   'Aksesori',
 ] as const;
 

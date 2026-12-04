@@ -6,6 +6,10 @@ import {
 } from '../services/productService';
 import { ProductWithMeasurement } from '../types/database';
 import {
+  getMeasurementSpec,
+  normalizeCategory,
+} from '../utils/measurementSpec';
+import {
   ALLOWED_CATEGORIES,
   MAX_PHOTO_COUNT,
   validateAndCompressImage,
@@ -35,10 +39,13 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
 }) => {
   const isEditMode = Boolean(initialProduct);
 
+  const initialCategory = initialProduct
+    ? normalizeCategory(initialProduct.kategori)
+    : ALLOWED_CATEGORIES[0];
+  const initialSpec = getMeasurementSpec(initialCategory);
+
   const [judul, setJudul] = useState(initialProduct?.judul ?? '');
-  const [kategori, setKategori] = useState<string>(
-    initialProduct?.kategori ?? ALLOWED_CATEGORIES[0]
-  );
+  const [kategori, setKategori] = useState<string>(initialCategory);
   const [harga, setHarga] = useState(
     initialProduct ? String(initialProduct.harga) : ''
   );
@@ -47,15 +54,22 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
   );
   const [deskripsi, setDeskripsi] = useState(initialProduct?.deskripsi ?? '');
   const [dadaCm, setDadaCm] = useState(
-    initialProduct?.measurement ? String(initialProduct.measurement.dada_cm) : ''
+    initialProduct?.measurement &&
+      (initialSpec.slot1.required || initialProduct.measurement.dada_cm > 0)
+      ? String(initialProduct.measurement.dada_cm)
+      : ''
   );
   const [panjangCm, setPanjangCm] = useState(
-    initialProduct?.measurement
+    initialProduct?.measurement &&
+      (initialSpec.slot2.required || initialProduct.measurement.panjang_cm > 0)
       ? String(initialProduct.measurement.panjang_cm)
       : ''
   );
   const [bahuCm, setBahuCm] = useState(
-    initialProduct?.measurement ? String(initialProduct.measurement.bahu_cm) : ''
+    initialProduct?.measurement &&
+      (initialSpec.slot3.required || initialProduct.measurement.bahu_cm > 0)
+      ? String(initialProduct.measurement.bahu_cm)
+      : ''
   );
   const [catatanUkuran, setCatatanUkuran] = useState(
     initialProduct?.measurement?.catatan ?? ''
@@ -69,27 +83,34 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
+  const measurementSpec = getMeasurementSpec(kategori);
+
   useEffect(() => {
     setErrorMsg(null);
     setSuccessMsg(null);
     if (initialProduct) {
+      const normalizedCat = normalizeCategory(initialProduct.kategori);
+      const spec = getMeasurementSpec(normalizedCat);
       setJudul(initialProduct.judul);
-      setKategori(initialProduct.kategori);
+      setKategori(normalizedCat);
       setHarga(String(initialProduct.harga));
       setKondisi(String(initialProduct.kondisi));
       setDeskripsi(initialProduct.deskripsi);
       setDadaCm(
-        initialProduct.measurement
+        initialProduct.measurement &&
+          (spec.slot1.required || initialProduct.measurement.dada_cm > 0)
           ? String(initialProduct.measurement.dada_cm)
           : ''
       );
       setPanjangCm(
-        initialProduct.measurement
+        initialProduct.measurement &&
+          (spec.slot2.required || initialProduct.measurement.panjang_cm > 0)
           ? String(initialProduct.measurement.panjang_cm)
           : ''
       );
       setBahuCm(
-        initialProduct.measurement
+        initialProduct.measurement &&
+          (spec.slot3.required || initialProduct.measurement.bahu_cm > 0)
           ? String(initialProduct.measurement.bahu_cm)
           : ''
       );
@@ -108,6 +129,17 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
       setPhotos([]);
     }
   }, [initialProduct]);
+
+  const handleCategoryChange = (nextCategory: string) => {
+    const prevHeading = measurementSpec.heading;
+    const nextSpec = getMeasurementSpec(nextCategory);
+    setKategori(nextCategory);
+    if (!isEditMode && prevHeading !== nextSpec.heading) {
+      setDadaCm('');
+      setPanjangCm('');
+      setBahuCm('');
+    }
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const fileList = e.target.files;
@@ -161,9 +193,9 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
 
     const parsedPrice = Number(harga);
     const parsedCondition = Number(kondisi);
-    const parsedChest = Number(dadaCm);
-    const parsedLength = Number(panjangCm);
-    const parsedShoulder = bahuCm === '' ? 0 : Number(bahuCm);
+    const parsedChest = dadaCm.trim() === '' ? 0 : Number(dadaCm);
+    const parsedLength = panjangCm.trim() === '' ? 0 : Number(panjangCm);
+    const parsedShoulder = bahuCm.trim() === '' ? 0 : Number(bahuCm);
 
     setSubmitting(true);
     try {
@@ -322,7 +354,7 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
           <select
             id="up-kategori"
             value={kategori}
-            onChange={(e) => setKategori(e.target.value)}
+            onChange={(e) => handleCategoryChange(e.target.value)}
             className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
           >
             {ALLOWED_CATEGORIES.map((cat) => (
@@ -454,30 +486,47 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
         )}
       </div>
 
-      {/* Tabel Ukuran Aktual (cm) */}
+      {/* Tabel Ukuran Aktual sesuai Kategori */}
       <div className="border-t border-[#E2D8C8] pt-5 space-y-4">
-        <h3 className="text-sm font-semibold text-[#2C2623]">
-          Tabel Ukuran Aktual (cm)
-        </h3>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="text-sm font-semibold text-[#2C2623]">
+            {measurementSpec.heading}
+          </h3>
+          <span className="text-xs text-[#615751]">
+            Kolom ukuran menyesuaikan kategori{' '}
+            <span className="font-medium text-[#2C2623]">{kategori}</span>
+          </span>
+        </div>
+
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="space-y-1.5">
             <label
               htmlFor="up-dada"
               className="block text-xs font-medium text-[#2C2623]"
             >
-              Dada / Lebar (cm)
+              {measurementSpec.slot1.label}
+              {!measurementSpec.slot1.required && (
+                <span className="ml-1 font-normal text-[#615751]">
+                  (opsional)
+                </span>
+              )}
             </label>
             <input
               id="up-dada"
               type="number"
-              required
-              min={1}
-              max={300}
+              required={measurementSpec.slot1.required}
+              min={measurementSpec.slot1.required ? measurementSpec.slot1.min : 0}
+              max={measurementSpec.slot1.max}
               value={dadaCm}
               onChange={(e) => setDadaCm(e.target.value)}
-              placeholder="110"
+              placeholder={measurementSpec.slot1.placeholder}
               className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] tabular-nums focus:outline-none focus:border-[#8B1E24]"
             />
+            {measurementSpec.slot1.helperText && (
+              <p className="text-[11px] text-[#615751]">
+                {measurementSpec.slot1.helperText}
+              </p>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -485,19 +534,29 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
               htmlFor="up-panjang"
               className="block text-xs font-medium text-[#2C2623]"
             >
-              Panjang (cm)
+              {measurementSpec.slot2.label}
+              {!measurementSpec.slot2.required && (
+                <span className="ml-1 font-normal text-[#615751]">
+                  (opsional)
+                </span>
+              )}
             </label>
             <input
               id="up-panjang"
               type="number"
-              required
-              min={1}
-              max={300}
+              required={measurementSpec.slot2.required}
+              min={measurementSpec.slot2.required ? measurementSpec.slot2.min : 0}
+              max={measurementSpec.slot2.max}
               value={panjangCm}
               onChange={(e) => setPanjangCm(e.target.value)}
-              placeholder="66"
+              placeholder={measurementSpec.slot2.placeholder}
               className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] tabular-nums focus:outline-none focus:border-[#8B1E24]"
             />
+            {measurementSpec.slot2.helperText && (
+              <p className="text-[11px] text-[#615751]">
+                {measurementSpec.slot2.helperText}
+              </p>
+            )}
           </div>
 
           <div className="space-y-1.5">
@@ -505,18 +564,29 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
               htmlFor="up-bahu"
               className="block text-xs font-medium text-[#2C2623]"
             >
-              Bahu / Sisi (cm)
+              {measurementSpec.slot3.label}
+              {!measurementSpec.slot3.required && (
+                <span className="ml-1 font-normal text-[#615751]">
+                  (opsional)
+                </span>
+              )}
             </label>
             <input
               id="up-bahu"
               type="number"
-              min={0}
-              max={200}
+              required={measurementSpec.slot3.required}
+              min={measurementSpec.slot3.required ? measurementSpec.slot3.min : 0}
+              max={measurementSpec.slot3.max}
               value={bahuCm}
               onChange={(e) => setBahuCm(e.target.value)}
-              placeholder="46"
+              placeholder={measurementSpec.slot3.placeholder}
               className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] tabular-nums focus:outline-none focus:border-[#8B1E24]"
             />
+            {measurementSpec.slot3.helperText && (
+              <p className="text-[11px] text-[#615751]">
+                {measurementSpec.slot3.helperText}
+              </p>
+            )}
           </div>
         </div>
 
@@ -525,7 +595,7 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
             htmlFor="up-catatan"
             className="block text-xs font-medium text-[#2C2623]"
           >
-            Catatan Ukuran & Kondisi Fisik
+            Catatan Ukuran &amp; Kondisi Fisik
           </label>
           <input
             id="up-catatan"
@@ -533,7 +603,7 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
             maxLength={400}
             value={catatanUkuran}
             onChange={(e) => setCatatanUkuran(e.target.value)}
-            placeholder="Contoh: Setara ukuran L, kancing lengkap, tidak ada noda."
+            placeholder={measurementSpec.notePlaceholder}
             className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
           />
         </div>

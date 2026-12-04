@@ -16,6 +16,7 @@ import {
   rejectProductByAdmin,
 } from '../services/productService';
 import { ProductWithMeasurement, StatusProduk } from '../types/database';
+import { formatMeasurementSummary } from '../utils/measurementSpec';
 
 type AdminTab = 'kurasi' | 'semua';
 
@@ -454,10 +455,12 @@ export const AdminCurationPage: React.FC<AdminCurationPageProps> = ({
 
                     {product.measurement && (
                       <p className="text-xs text-[#615751] border-t border-[#E2D8C8] pt-3 tabular-nums">
-                        Ukuran: Dada {product.measurement.dada_cm} cm · Panjang{' '}
-                        {product.measurement.panjang_cm} cm · Bahu{' '}
-                        {product.measurement.bahu_cm} cm —{' '}
-                        {product.measurement.catatan}
+                        Ukuran ({product.kategori}):{' '}
+                        {formatMeasurementSummary(
+                          product.kategori,
+                          product.measurement
+                        )}{' '}
+                        — {product.measurement.catatan}
                       </p>
                     )}
 

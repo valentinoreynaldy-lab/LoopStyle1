@@ -18,6 +18,10 @@ import {
   StatusProduk,
 } from '../types/database';
 import {
+  getMeasurementSpec,
+  normalizeCategory,
+} from '../utils/measurementSpec';
+import {
   ALLOWED_CATEGORIES,
   isSafeImageSrc,
   MAX_PHOTO_COUNT,
@@ -77,7 +81,7 @@ function validateAndSanitizeProductFields(input: {
   const judul = sanitizeText(input.judul, 120);
   const deskripsi = sanitizeText(input.deskripsi, 1000);
   const catatan = sanitizeText(input.catatan, 400);
-  const kategori = sanitizeText(input.kategori, 50);
+  const kategori = normalizeCategory(sanitizeText(input.kategori, 50));
 
   if (judul.length < 3) {
     throw new Error('Judul produk tidak boleh kosong (minimal 3 karakter).');
@@ -98,19 +102,36 @@ function validateAndSanitizeProductFields(input: {
   if (!Number.isFinite(input.kondisi) || input.kondisi < 1 || input.kondisi > 10) {
     throw new Error('Skala kondisi harus antara 1 sampai 10.');
   }
-  if (
-    !Number.isFinite(input.dada_cm) ||
-    input.dada_cm <= 0 ||
-    input.dada_cm > 300 ||
-    !Number.isFinite(input.panjang_cm) ||
-    input.panjang_cm <= 0 ||
-    input.panjang_cm > 300 ||
-    !Number.isFinite(input.bahu_cm) ||
-    input.bahu_cm < 0 ||
-    input.bahu_cm > 200
-  ) {
-    throw new Error('Nilai ukuran cm tidak valid.');
+
+  const spec = getMeasurementSpec(kategori);
+  const slotChecks = [
+    { spec: spec.slot1, value: input.dada_cm },
+    { spec: spec.slot2, value: input.panjang_cm },
+    { spec: spec.slot3, value: input.bahu_cm },
+  ];
+
+  for (const { spec: slot, value } of slotChecks) {
+    const unitSuffix = slot.unit === 'cm' ? ' cm' : '';
+    if (!Number.isFinite(value) || value < 0) {
+      throw new Error(`Nilai ${slot.label} tidak valid.`);
+    }
+    if (slot.required && value < slot.min) {
+      throw new Error(
+        `${slot.label} wajib diisi minimal ${slot.min}${unitSuffix}.`
+      );
+    }
+    if (!slot.required && value > 0 && value < slot.min) {
+      throw new Error(
+        `${slot.label} minimal ${slot.min}${unitSuffix} (atau kosongkan jika tidak diisi).`
+      );
+    }
+    if (value > slot.max) {
+      throw new Error(
+        `${slot.label} maksimal ${slot.max}${unitSuffix}.`
+      );
+    }
   }
+
   if (input.foto.length < 1 || input.foto.length > MAX_PHOTO_COUNT) {
     throw new Error('Minimal 1 foto dan maksimal 5 foto JPG/PNG harus tersisa.');
   }
@@ -141,6 +162,7 @@ function attachMeasurements(
     .sort((a, b) => a.id.localeCompare(b.id))
     .map((p) => ({
       ...p,
+      kategori: normalizeCategory(p.kategori, p.id),
       measurement: map.get(p.id),
     }));
 }

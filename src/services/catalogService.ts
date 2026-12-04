@@ -20,6 +20,7 @@ import {
   ProductMeasurementDoc,
   ProductWithMeasurement,
 } from '../types/database';
+import { normalizeCategory } from '../utils/measurementSpec';
 import {
   auth,
   db,
@@ -76,6 +77,7 @@ export async function fetchActiveProductsFromFirestore(): Promise<ProductWithMea
     .sort((a, b) => a.id.localeCompare(b.id))
     .map((product) => ({
       ...product,
+      kategori: normalizeCategory(product.kategori, product.id),
       measurement: measurementMap.get(product.id),
     }));
 }

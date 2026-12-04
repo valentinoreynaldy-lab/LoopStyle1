@@ -110,6 +110,23 @@ function renderGarmentSvg(variant: string) {
           <path d="M30 39 H42" />
         </svg>
       );
+    case 'bag':
+      return (
+        <svg viewBox="0 0 80 80" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-full h-full">
+          <path d="M28 28 V22 C28 15 33 12 40 12 C47 12 52 15 52 22 V28" />
+          <rect x="18" y="28" width="44" height="36" />
+          <path d="M18 40 H62" />
+          <line x1="40" y1="36" x2="40" y2="44" />
+        </svg>
+      );
+    case 'hat':
+      return (
+        <svg viewBox="0 0 80 80" fill="none" stroke="currentColor" strokeWidth="1.5" className="w-full h-full">
+          <path d="M22 46 C22 30 30 22 40 22 C50 22 58 30 58 46" />
+          <path d="M14 48 H68 C62 45 50 45 40 46 C28 46 20 46 14 48 Z" />
+          <circle cx="40" cy="20" r="2" />
+        </svg>
+      );
     case 'scarf':
     default:
       return (

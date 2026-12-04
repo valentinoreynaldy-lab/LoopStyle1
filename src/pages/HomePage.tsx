@@ -21,6 +21,7 @@ import {
   SellerCardMeta,
 } from '../services/storeProfileService';
 import { ProductWithMeasurement } from '../types/database';
+import { ALLOWED_CATEGORIES } from '../utils/sanitize';
 
 interface HomePageProps {
   onNavigateSell: () => void;
@@ -153,8 +154,11 @@ export const HomePage: React.FC<HomePageProps> = ({
   };
 
   const categories = useMemo(() => {
-    const unique = Array.from(new Set(products.map((p) => p.kategori)));
-    return ['Semua', ...unique];
+    const allowedSet = new Set<string>(ALLOWED_CATEGORIES);
+    const extra = Array.from(
+      new Set(products.map((p) => p.kategori).filter((k) => !allowedSet.has(k)))
+    );
+    return ['Semua', ...ALLOWED_CATEGORIES, ...extra];
   }, [products]);
 
   const filteredProducts = useMemo(() => {
@@ -332,6 +336,27 @@ export const HomePage: React.FC<HomePageProps> = ({
             </div>
           )
         )}
+
+        {/* Status Kategori Kosong */}
+        {!loading &&
+          products.length > 0 &&
+          filteredProducts.length === 0 && (
+            <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-8 sm:p-10 text-center space-y-3">
+              <p className="font-display text-2xl text-[#2C2623]">
+                Belum ada produk di kategori {selectedCategory}
+              </p>
+              <p className="text-sm text-[#615751]">
+                Lihat kategori lain atau tampilkan seluruh koleksi aktif yang tersedia.
+              </p>
+              <button
+                type="button"
+                onClick={() => setSelectedCategory('Semua')}
+                className="min-h-[44px] px-5 py-2.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors cursor-pointer"
+              >
+                Tampilkan Semua Koleksi
+              </button>
+            </div>
+          )}
 
         {/* Grid Produk Aktif: 2 kolom HP, 3 kolom tablet, 4 kolom desktop */}
         {!loading && filteredProducts.length > 0 && (
