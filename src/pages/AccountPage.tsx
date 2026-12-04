@@ -1,5 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { LogOut, ShieldCheck } from 'lucide-react';
+import { LogOut, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  AdminDeleteProductModal,
+  AdminDeleteTarget,
+} from '../components/AdminDeleteProductModal';
 import { useAuth } from '../contexts/AuthContext';
 import {
   fetchScopedOrders,
@@ -11,11 +15,16 @@ import {
   testUnauthorizedAccess,
 } from '../services/authService';
 import { formatRupiah } from '../services/catalogService';
+import {
+  deleteProductByAdmin,
+  fetchAllRunningOrderProductIdsAdmin,
+} from '../services/productService';
 import { OrderDoc, ProductDoc } from '../types/database';
 
 interface AccountPageProps {
   onNavigateSell: () => void;
   onNavigateAdminCuration?: () => void;
+  onProductMutated?: () => void;
 }
 
 type AuthMode = 'masuk' | 'daftar';
@@ -27,6 +36,7 @@ type AuthMode = 'masuk' | 'daftar';
 export const AccountPage: React.FC<AccountPageProps> = ({
   onNavigateSell,
   onNavigateAdminCuration,
+  onProductMutated,
 }) => {
   const { user, authLoading, setUserProfile } = useAuth();
 
@@ -46,6 +56,17 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     null
   );
   const [testingSecurity, setTestingSecurity] = useState(false);
+
+  const [adminRunningTxIds, setAdminRunningTxIds] = useState<Set<string>>(
+    new Set()
+  );
+  const [adminDeleteTarget, setAdminDeleteTarget] =
+    useState<AdminDeleteTarget | null>(null);
+  const [adminDeleting, setAdminDeleting] = useState(false);
+  const [adminDeleteError, setAdminDeleteError] = useState<string | null>(null);
+  const [adminDeleteFeedback, setAdminDeleteFeedback] = useState<string | null>(
+    null
+  );
 
   useEffect(() => {
     setLockSeconds(getRemainingLockoutSeconds());
@@ -67,6 +88,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     if (!user) {
       setOrders([]);
       setSellerProducts([]);
+      setAdminRunningTxIds(new Set());
       setSecurityTestResult(null);
       return;
     }
@@ -85,6 +107,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
         ) {
           const fetchedProducts = await fetchScopedSellerProducts(user);
           if (active) setSellerProducts(fetchedProducts);
+        }
+
+        if (user.peran === 'admin') {
+          const txIds = await fetchAllRunningOrderProductIdsAdmin();
+          if (active) setAdminRunningTxIds(txIds);
         }
       } catch {
         // Error sudah dicatat di handleFirestoreError
@@ -465,22 +492,66 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             <p className="text-sm text-[#615751]">Memuat produk...</p>
           ) : sellerProducts.length === 0 ? (
             <p className="text-sm text-[#615751]">
-              Mode penjual aktif. Belum ada produk yang Anda unggah.
+              {isAdmin
+                ? 'Belum ada produk di database.'
+                : 'Mode penjual aktif. Belum ada produk yang Anda unggah.'}
             </p>
           ) : (
-            <ul className="divide-y divide-[#E2D8C8] text-sm">
-              {sellerProducts.map((prod) => (
-                <li
-                  key={prod.id}
-                  className="py-2.5 flex items-center justify-between gap-4"
-                >
-                  <span className="text-[#2C2623] truncate">{prod.judul}</span>
-                  <span className="text-xs text-[#615751] shrink-0">
-                    {prod.status_produk}
-                  </span>
-                </li>
-              ))}
-            </ul>
+            <div className="space-y-3">
+              {isAdmin && adminDeleteFeedback && (
+                <div className="border border-[#2C2623] bg-[#F5F0E6] p-3 text-xs text-[#2C2623]">
+                  {adminDeleteFeedback}
+                </div>
+              )}
+              <ul className="divide-y divide-[#E2D8C8] text-sm">
+                {sellerProducts.map((prod) => {
+                  const inTransaction = isAdmin && adminRunningTxIds.has(prod.id);
+                  return (
+                    <li
+                      key={prod.id}
+                      className="py-2.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-[#2C2623] truncate">{prod.judul}</p>
+                        <p className="text-xs text-[#615751]">
+                          {prod.status_produk}
+                          {isAdmin ? ` · Penjual: ${prod.id_penjual}` : ''}
+                        </p>
+                      </div>
+                      {isAdmin ? (
+                        <div className="flex flex-col items-end gap-0.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={inTransaction}
+                            onClick={() => {
+                              setAdminDeleteError(null);
+                              setAdminDeleteTarget({
+                                id: prod.id,
+                                judul: prod.judul,
+                                id_penjual: prod.id_penjual,
+                              });
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Hapus Produk</span>
+                          </button>
+                          {inTransaction && (
+                            <span className="text-[11px] text-[#8B1E24]">
+                              Produk sedang dalam transaksi
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-xs text-[#615751] shrink-0">
+                          {prod.status_produk}
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
           )}
         </div>
       </div>
@@ -550,6 +621,46 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             )}
           </div>
         </div>
+      )}
+      {isAdmin && (
+        <AdminDeleteProductModal
+          targets={adminDeleteTarget ? [adminDeleteTarget] : []}
+          deleting={adminDeleting}
+          errorMsg={adminDeleteError}
+          onCancel={() => {
+            if (!adminDeleting) {
+              setAdminDeleteTarget(null);
+              setAdminDeleteError(null);
+            }
+          }}
+          onConfirm={async (alasan) => {
+            if (!adminDeleteTarget) return;
+            setAdminDeleting(true);
+            setAdminDeleteError(null);
+            setAdminDeleteFeedback(null);
+            try {
+              await deleteProductByAdmin({
+                adminUid: user.id,
+                productId: adminDeleteTarget.id,
+                alasan,
+              });
+              setSellerProducts((prev) =>
+                prev.filter((p) => p.id !== adminDeleteTarget.id)
+              );
+              setAdminDeleteFeedback(
+                `Produk "${adminDeleteTarget.judul}" berhasil dihapus permanen dan dicatat di activity_logs.`
+              );
+              setAdminDeleteTarget(null);
+              onProductMutated?.();
+            } catch (err) {
+              setAdminDeleteError(
+                err instanceof Error ? err.message : 'Gagal menghapus produk.'
+              );
+            } finally {
+              setAdminDeleting(false);
+            }
+          }}
+        />
       )}
     </section>
   );

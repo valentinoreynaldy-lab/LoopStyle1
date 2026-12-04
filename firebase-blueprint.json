@@ -428,6 +428,18 @@
           "type": "string",
           "maxLength": 128
         },
+        "judul_produk": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "id_penjual": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "alasan": {
+          "type": "string",
+          "maxLength": 400
+        },
         "harga_lama": {
           "type": "number"
         },

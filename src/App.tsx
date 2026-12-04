@@ -91,7 +91,7 @@ function AppShell() {
     }
 
     if (showAdminCuration && !authLoading && user?.peran === 'admin') {
-      return <AdminCurationPage />;
+      return <AdminCurationPage onProductMutated={syncCartCount} />;
     }
 
     if (checkoutItems) {
@@ -106,11 +106,21 @@ function AppShell() {
     }
 
     if (activeTab === 'beranda') {
-      return <HomePage onNavigateSell={() => handleSelectTab('sell')} />;
+      return (
+        <HomePage
+          onNavigateSell={() => handleSelectTab('sell')}
+          onProductMutated={syncCartCount}
+        />
+      );
     }
 
     if (activeTab === 'koleksi') {
-      return <ExplorePage onSelectProduct={handleOpenProduct} />;
+      return (
+        <ExplorePage
+          onSelectProduct={handleOpenProduct}
+          onProductMutated={syncCartCount}
+        />
+      );
     }
 
     if (activeTab === 'sell') {
@@ -141,6 +151,7 @@ function AppShell() {
       <AccountPage
         onNavigateSell={() => handleSelectTab('sell')}
         onNavigateAdminCuration={handleOpenAdminCuration}
+        onProductMutated={syncCartCount}
       />
     );
   };

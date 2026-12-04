@@ -183,13 +183,16 @@ service cloud.firestore {
       return data.keys().hasAll(['siapa', 'aksi', 'status_lama', 'status_baru', 'waktu']) &&
         data.keys().hasOnly([
           'siapa', 'aksi', 'status_lama', 'status_baru', 'waktu',
-          'id_produk', 'harga_lama', 'harga_baru'
+          'id_produk', 'judul_produk', 'id_penjual', 'alasan', 'harga_lama', 'harga_baru'
         ]) &&
         data.siapa is string && data.siapa.size() >= 1 && data.siapa.size() <= 128 &&
         data.aksi is string && data.aksi.size() >= 1 && data.aksi.size() <= 200 &&
         data.status_lama is string && data.status_lama.size() <= 60 &&
         data.status_baru is string && data.status_baru.size() <= 60 &&
         (!('id_produk' in data) || isValidId(data.id_produk)) &&
+        (!('judul_produk' in data) || (data.judul_produk is string && data.judul_produk.size() <= 120)) &&
+        (!('id_penjual' in data) || isValidId(data.id_penjual)) &&
+        (!('alasan' in data) || (data.alasan is string && data.alasan.size() <= 400)) &&
         (!('harga_lama' in data) || (data.harga_lama is number && data.harga_lama >= 0)) &&
         (!('harga_baru' in data) || (data.harga_baru is number && data.harga_baru >= 0)) &&
         data.waktu is timestamp;

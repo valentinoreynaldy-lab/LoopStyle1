@@ -1,9 +1,14 @@
-import React, { useState } from 'react';
-import { ArrowLeft, CheckCircle2, ShoppingBag } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, CheckCircle2, ShoppingBag, Trash2 } from 'lucide-react';
+import { AdminDeleteProductModal } from '../components/AdminDeleteProductModal';
 import { ProductVisual } from '../components/ProductVisual';
 import { useAuth } from '../contexts/AuthContext';
 import { reserveProductInCart } from '../services/cartCheckoutService';
 import { formatRupiah } from '../services/catalogService';
+import {
+  deleteProductByAdmin,
+  isProductInRunningTransactionAdmin,
+} from '../services/productService';
 import { ProductWithMeasurement } from '../types/database';
 import { isSafeImageSrc } from '../utils/sanitize';
 
@@ -26,7 +31,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   onOpenCart,
   onCartChanged,
 }) => {
-  const { user } = useAuth();
+  const { user, authLoading } = useAuth();
   const safePhotos = product.foto.filter((f) => isSafeImageSrc(f));
   const photos = safePhotos.length > 0 ? safePhotos : ['svg:scarf'];
 
@@ -35,6 +40,30 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const [addingCart, setAddingCart] = useState(false);
   const [cartFeedback, setCartFeedback] = useState<string | null>(null);
   const [cartError, setCartError] = useState<string | null>(null);
+
+  const isAdmin = !authLoading && user?.peran === 'admin';
+  const [inRunningTransaction, setInRunningTransaction] = useState(false);
+  const [showAdminDeleteModal, setShowAdminDeleteModal] = useState(false);
+  const [adminDeleting, setAdminDeleting] = useState(false);
+  const [adminDeleteError, setAdminDeleteError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    if (!isAdmin) {
+      setInRunningTransaction(false);
+      return;
+    }
+    isProductInRunningTransactionAdmin(product.id)
+      .then((locked) => {
+        if (active) setInRunningTransaction(locked);
+      })
+      .catch(() => {
+        // Biarkan pengecekan server/service berjalan saat konfirmasi
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin, product.id]);
 
   const measurement = product.measurement;
   const activePhoto = photos[activePhotoIndex] || photos[0];
@@ -65,6 +94,28 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
       );
     } finally {
       setAddingCart(false);
+    }
+  };
+
+  const handleConfirmAdminDelete = async (alasan: string) => {
+    if (!isAdmin || !user) return;
+    setAdminDeleting(true);
+    setAdminDeleteError(null);
+    try {
+      await deleteProductByAdmin({
+        adminUid: user.id,
+        productId: product.id,
+        alasan,
+      });
+      setShowAdminDeleteModal(false);
+      onCartChanged();
+      onBack();
+    } catch (err) {
+      setAdminDeleteError(
+        err instanceof Error ? err.message : 'Gagal menghapus produk.'
+      );
+    } finally {
+      setAdminDeleting(false);
     }
   };
 
@@ -280,10 +331,58 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   Lihat Keranjang
                 </button>
               )}
+
+              {/* Tombol Hapus Produk hanya dirender untuk Admin */}
+              {isAdmin && (
+                <div className="flex flex-col items-start gap-1">
+                  <button
+                    type="button"
+                    disabled={inRunningTransaction}
+                    onClick={() => {
+                      setAdminDeleteError(null);
+                      setShowAdminDeleteModal(true);
+                    }}
+                    className="inline-flex items-center justify-center gap-2 px-5 py-3.5 text-sm font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span>Hapus Produk</span>
+                  </button>
+                  {inRunningTransaction && (
+                    <span className="text-xs text-[#8B1E24]">
+                      Produk sedang dalam transaksi
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
       </div>
+
+      {isAdmin && (
+        <AdminDeleteProductModal
+          targets={
+            showAdminDeleteModal
+              ? [
+                  {
+                    id: product.id,
+                    judul: product.judul,
+                    id_penjual: product.id_penjual,
+                  },
+                ]
+              : []
+          }
+          deleting={adminDeleting}
+          errorMsg={adminDeleteError}
+          onCancel={() => {
+            if (!adminDeleting) {
+              setShowAdminDeleteModal(false);
+              setAdminDeleteError(null);
+            }
+          }}
+          onConfirm={handleConfirmAdminDelete}
+        />
+      )}
     </section>
   );
 };

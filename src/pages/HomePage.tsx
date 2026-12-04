@@ -1,5 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Database, RefreshCw } from 'lucide-react';
+import { Database, RefreshCw, Trash2 } from 'lucide-react';
+import {
+  AdminDeleteProductModal,
+  AdminDeleteTarget,
+} from '../components/AdminDeleteProductModal';
 import { ProductDetailModal } from '../components/ProductDetailModal';
 import { ProductVisual } from '../components/ProductVisual';
 import { useAuth } from '../contexts/AuthContext';
@@ -8,21 +12,30 @@ import {
   formatRupiah,
   seedInitialDatabaseAsAdmin,
 } from '../services/catalogService';
+import {
+  deleteProductByAdmin,
+  fetchAllRunningOrderProductIdsAdmin,
+} from '../services/productService';
 import { ProductWithMeasurement } from '../types/database';
 
 interface HomePageProps {
   onNavigateSell: () => void;
+  onProductMutated?: () => void;
 }
 
 /**
  * Halaman Beranda: menampilkan hero editorial dan daftar produk langsung dari Firestore.
  */
-export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
+export const HomePage: React.FC<HomePageProps> = ({
+  onNavigateSell,
+  onProductMutated,
+}) => {
   const { user, authLoading } = useAuth();
   const [products, setProducts] = useState<ProductWithMeasurement[]>([]);
   const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [adminFeedback, setAdminFeedback] = useState<string | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<string>('Semua');
   const [selectedProduct, setSelectedProduct] =
     useState<ProductWithMeasurement | null>(null);
@@ -30,6 +43,13 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
 
   const isAdmin = !authLoading && user?.peran === 'admin';
   const showEmptySkeleton = loading || (products.length === 0 && authLoading);
+
+  const [runningTxIds, setRunningTxIds] = useState<Set<string>>(new Set());
+  const [deleteTarget, setDeleteTarget] = useState<AdminDeleteTarget | null>(
+    null
+  );
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const catalogRef = useRef<HTMLElement | null>(null);
 
@@ -51,6 +71,53 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
   useEffect(() => {
     loadProducts();
   }, [loadProducts]);
+
+  useEffect(() => {
+    let active = true;
+    if (!isAdmin) {
+      setRunningTxIds(new Set());
+      return;
+    }
+    fetchAllRunningOrderProductIdsAdmin()
+      .then((ids) => {
+        if (active) setRunningTxIds(ids);
+      })
+      .catch(() => {
+        // Pengecekan ulang tetap berjalan di deleteProductByAdmin
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
+
+  const handleConfirmAdminDelete = async (alasan: string) => {
+    if (!isAdmin || !user || !deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    setAdminFeedback(null);
+    try {
+      await deleteProductByAdmin({
+        adminUid: user.id,
+        productId: deleteTarget.id,
+        alasan,
+      });
+      setProducts((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+      if (selectedProduct?.id === deleteTarget.id) {
+        setSelectedProduct(null);
+      }
+      setAdminFeedback(
+        `Produk "${deleteTarget.judul}" berhasil dihapus permanen dan dicatat di activity_logs.`
+      );
+      setDeleteTarget(null);
+      onProductMutated?.();
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Gagal menghapus produk.'
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const handleSeedDatabase = async () => {
     if (!isAdmin) return;
@@ -207,6 +274,12 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
           </div>
         )}
 
+        {isAdmin && adminFeedback && (
+          <div className="border border-[#2C2623] bg-[#FAF6EE] p-4 text-sm text-[#2C2623]">
+            {adminFeedback}
+          </div>
+        )}
+
         {/* Status Memuat (tunggu authLoading jika produk kosong agar tampilan sesuai peran tidak berkedip) */}
         {showEmptySkeleton && (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
@@ -313,7 +386,7 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
                   </div>
                 </div>
 
-                <div className="px-5 pb-5 pt-1">
+                <div className="px-5 pb-5 pt-1 space-y-2">
                   <button
                     type="button"
                     onClick={() => setSelectedProduct(product)}
@@ -321,6 +394,36 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
                   >
                     Lihat Detail Ukuran
                   </button>
+
+                  {/* Tombol Hapus Produk hanya dirender untuk Admin */}
+                  {isAdmin && (() => {
+                    const inTransaction = runningTxIds.has(product.id);
+                    return (
+                      <div className="space-y-1">
+                        <button
+                          type="button"
+                          disabled={inTransaction}
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget({
+                              id: product.id,
+                              judul: product.judul,
+                              id_penjual: product.id_penjual,
+                            });
+                          }}
+                          className="w-full py-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Hapus Produk</span>
+                        </button>
+                        {inTransaction && (
+                          <p className="text-[11px] text-[#8B1E24] text-center">
+                            Produk sedang dalam transaksi
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
               </article>
             ))}
@@ -332,6 +435,21 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigateSell }) => {
         product={selectedProduct}
         onClose={() => setSelectedProduct(null)}
       />
+
+      {isAdmin && (
+        <AdminDeleteProductModal
+          targets={deleteTarget ? [deleteTarget] : []}
+          deleting={deleting}
+          errorMsg={deleteError}
+          onCancel={() => {
+            if (!deleting) {
+              setDeleteTarget(null);
+              setDeleteError(null);
+            }
+          }}
+          onConfirm={handleConfirmAdminDelete}
+        />
+      )}
     </div>
   );
 };

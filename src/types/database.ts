@@ -135,6 +135,9 @@ export interface ActivityLogDoc {
   status_lama: string;
   status_baru: string;
   id_produk?: string;
+  judul_produk?: string;
+  id_penjual?: string;
+  alasan?: string;
   harga_lama?: number;
   harga_baru?: number;
   waktu: Timestamp;

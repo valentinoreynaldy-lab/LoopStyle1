@@ -575,6 +575,222 @@ export async function deleteProductBySellerOrAdmin(
   }
 }
 
+export const RUNNING_ORDER_STATUSES_ADMIN = [
+  'menunggu_bayar',
+  'dibayar',
+  'dikirim',
+  'sengketa',
+] as const;
+
+/**
+ * Mengambil seluruh produk (semua status) beserta ukuran detailnya untuk manajemen Admin.
+ */
+export async function fetchAllProductsWithMeasurementsAdmin(): Promise<
+  ProductWithMeasurement[]
+> {
+  try {
+    const pSnap = await getDocs(collection(db, COLLECTIONS.PRODUCTS));
+    const products = pSnap.docs.map((d) => d.data() as ProductDoc);
+    if (products.length === 0) return [];
+
+    const mSnap = await getDocs(
+      collection(db, COLLECTIONS.PRODUCT_MEASUREMENTS)
+    );
+    const measurements = mSnap.docs.map(
+      (d) => d.data() as ProductMeasurementDoc
+    );
+    return attachMeasurements(products, measurements);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COLLECTIONS.PRODUCTS);
+  }
+}
+
+/**
+ * Mengambil seluruh ID produk yang sedang memiliki pesanan berjalan
+ * (menunggu_bayar, dibayar, dikirim, atau sengketa) untuk validasi Admin.
+ */
+export async function fetchAllRunningOrderProductIdsAdmin(): Promise<
+  Set<string>
+> {
+  const lockedIds = new Set<string>();
+  try {
+    const snap = await getDocs(collection(db, COLLECTIONS.ORDERS));
+    snap.docs.forEach((d) => {
+      const ord = d.data() as OrderDoc;
+      if (
+        (RUNNING_ORDER_STATUSES_ADMIN as readonly string[]).includes(
+          ord.status_pesanan
+        )
+      ) {
+        lockedIds.add(ord.id_produk);
+      }
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COLLECTIONS.ORDERS);
+  }
+  return lockedIds;
+}
+
+/**
+ * Mengecek apakah suatu produk memiliki pesanan berjalan (menunggu_bayar, dibayar, dikirim, sengketa).
+ */
+export async function isProductInRunningTransactionAdmin(
+  productId: string
+): Promise<boolean> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, COLLECTIONS.ORDERS),
+        where('id_produk', '==', productId)
+      )
+    );
+    return snap.docs.some((d) => {
+      const ord = d.data() as OrderDoc;
+      return (RUNNING_ORDER_STATUSES_ADMIN as readonly string[]).includes(
+        ord.status_pesanan
+      );
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, COLLECTIONS.ORDERS);
+  }
+}
+
+/**
+ * Menghapus produk mana pun oleh Admin:
+ * - Menolak jika ada pesanan berjalan (menunggu_bayar, dibayar, dikirim, sengketa).
+ * - Menghapus dari keranjang pembeli dan melepas reservasi terlebih dahulu jika sedang direservasi.
+ * - Menghapus dokumen produk (beserta daftar foto), data ukuran, dan mencatat ke activity_logs.
+ */
+export async function deleteProductByAdmin(params: {
+  adminUid: string;
+  productId: string;
+  alasan?: string;
+}): Promise<void> {
+  const { adminUid, productId, alasan = '' } = params;
+  const cleanReason = sanitizeText(alasan, 400);
+  const productRef = doc(db, COLLECTIONS.PRODUCTS, productId);
+  const measurementRef = doc(db, COLLECTIONS.PRODUCT_MEASUREMENTS, productId);
+
+  let existingProduct: ProductDoc;
+  let hasMeasurement = false;
+  try {
+    const prodSnap = await getDoc(productRef);
+    if (!prodSnap.exists()) {
+      throw new Error('Produk tidak ditemukan.');
+    }
+    existingProduct = prodSnap.data() as ProductDoc;
+
+    const inRunningTx = await isProductInRunningTransactionAdmin(productId);
+    if (inRunningTx) {
+      throw new Error('Produk sedang dalam transaksi sehingga tidak dapat dihapus.');
+    }
+
+    const mSnap = await getDoc(measurementRef);
+    hasMeasurement = mSnap.exists();
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes('permission')) {
+      throw error;
+    }
+    handleFirestoreError(
+      error,
+      OperationType.GET,
+      `${COLLECTIONS.PRODUCTS}/${productId}`
+    );
+  }
+
+  // Langkah 1: Hapus item keranjang yang menunjuk ke produk ini dan lepaskan reservasi sebelum produk dihapus
+  try {
+    const cartSnap = await getDocs(
+      query(
+        collection(db, COLLECTIONS.CARTS),
+        where('id_produk', '==', productId)
+      )
+    );
+    if (!cartSnap.empty || existingProduct.status_produk === 'direservasi') {
+      const releaseBatch = writeBatch(db);
+      cartSnap.docs.forEach((cDoc) => releaseBatch.delete(cDoc.ref));
+      if (existingProduct.status_produk === 'direservasi') {
+        releaseBatch.update(productRef, {
+          status_produk: 'aktif',
+          id_pereservasi: '',
+          reservasi_hingga: null,
+        });
+      }
+      await releaseBatch.commit();
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.PRODUCTS}/${productId}`
+    );
+  }
+
+  // Langkah 2: Hapus data ukuran, dokumen produk (beserta daftar foto di dalamnya), dan catat activity_logs
+  const deleteBatch = writeBatch(db);
+  if (hasMeasurement) {
+    deleteBatch.delete(measurementRef);
+  }
+  deleteBatch.delete(productRef);
+
+  const logId = `log_admin_del_${productId}_${Date.now()}_${Math.random()
+    .toString(36)
+    .slice(2, 6)}`;
+  const logPayload: Record<string, unknown> = {
+    siapa: adminUid,
+    aksi: sanitizeText(`Admin hapus produk: ${existingProduct.judul}`, 200),
+    id_produk: productId,
+    judul_produk: sanitizeText(existingProduct.judul, 120),
+    id_penjual: existingProduct.id_penjual,
+    alasan: cleanReason,
+    harga_lama: existingProduct.harga,
+    status_lama: existingProduct.status_produk,
+    status_baru: 'dihapus',
+    waktu: serverTimestamp(),
+  };
+
+  deleteBatch.set(doc(db, COLLECTIONS.ACTIVITY_LOGS, logId), logPayload);
+
+  try {
+    await deleteBatch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `${COLLECTIONS.PRODUCTS}/${productId}`
+    );
+  }
+}
+
+/**
+ * Menghapus beberapa produk sekaligus oleh Admin dengan melewati produk yang sedang dalam transaksi.
+ */
+export async function bulkDeleteProductsByAdmin(params: {
+  adminUid: string;
+  productIds: string[];
+  alasan?: string;
+}): Promise<{ deletedIds: string[]; skippedInTransactionIds: string[] }> {
+  const uniqueIds = Array.from(new Set(params.productIds));
+  const deletedIds: string[] = [];
+  const skippedInTransactionIds: string[] = [];
+
+  for (const productId of uniqueIds) {
+    const inTx = await isProductInRunningTransactionAdmin(productId);
+    if (inTx) {
+      skippedInTransactionIds.push(productId);
+      continue;
+    }
+    await deleteProductByAdmin({
+      adminUid: params.adminUid,
+      productId,
+      alasan: params.alasan,
+    });
+    deletedIds.push(productId);
+  }
+
+  return { deletedIds, skippedInTransactionIds };
+}
+
 /**
  * Kurasi Admin: menyetujui produk menjadi 'aktif' dengan catatan kurator opsional.
  */
@@ -598,6 +814,7 @@ export async function approveProductByAdmin(
     {
       siapa: adminId,
       aksi: `Setujui kurasi produk ${productId}`,
+      id_produk: productId,
       status_lama: 'menunggu_kurasi',
       status_baru: 'aktif',
       waktu: serverTimestamp(),
@@ -628,8 +845,19 @@ export async function rejectProductByAdmin(
     throw new Error('Alasan penolakan minimal 5 karakter.');
   }
 
+  const productRef = doc(db, COLLECTIONS.PRODUCTS, productId);
+  let previousStatus = 'menunggu_kurasi';
+  try {
+    const snap = await getDoc(productRef);
+    if (snap.exists()) {
+      previousStatus = (snap.data() as ProductDoc).status_produk;
+    }
+  } catch {
+    // Gunakan default jika pembacaan gagal
+  }
+
   const batch = writeBatch(db);
-  batch.update(doc(db, COLLECTIONS.PRODUCTS, productId), {
+  batch.update(productRef, {
     status_produk: 'ditolak',
     alasan_tolak: cleanReason,
   });
@@ -638,8 +866,10 @@ export async function rejectProductByAdmin(
     {
       siapa: adminId,
       aksi: `Tolak kurasi produk ${productId}`,
-      status_lama: 'menunggu_kurasi',
+      id_produk: productId,
+      status_lama: previousStatus,
       status_baru: 'ditolak',
+      alasan: cleanReason,
       waktu: serverTimestamp(),
     }
   );

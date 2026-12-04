@@ -1,15 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Search, SlidersHorizontal } from 'lucide-react';
+import { Search, SlidersHorizontal, Trash2 } from 'lucide-react';
+import {
+  AdminDeleteProductModal,
+  AdminDeleteTarget,
+} from '../components/AdminDeleteProductModal';
 import { ProductVisual } from '../components/ProductVisual';
+import { useAuth } from '../contexts/AuthContext';
 import {
   fetchActiveProductsFromFirestore,
   formatRupiah,
 } from '../services/catalogService';
+import {
+  deleteProductByAdmin,
+  fetchAllRunningOrderProductIdsAdmin,
+} from '../services/productService';
 import { ProductWithMeasurement } from '../types/database';
 import { ALLOWED_CATEGORIES, sanitizeText } from '../utils/sanitize';
 
 interface ExplorePageProps {
   onSelectProduct: (product: ProductWithMeasurement) => void;
+  onProductMutated?: () => void;
 }
 
 type PriceRangeFilter = 'semua' | 'under_200' | '200_500' | 'above_500';
@@ -22,10 +32,22 @@ type ConditionFilter = 'semua' | '8plus' | '9plus';
  */
 export const ExplorePage: React.FC<ExplorePageProps> = ({
   onSelectProduct,
+  onProductMutated,
 }) => {
+  const { user, authLoading } = useAuth();
+  const isAdmin = !authLoading && user?.peran === 'admin';
+
   const [products, setProducts] = useState<ProductWithMeasurement[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [adminFeedback, setAdminFeedback] = useState<string | null>(null);
+
+  const [runningTxIds, setRunningTxIds] = useState<Set<string>>(new Set());
+  const [deleteTarget, setDeleteTarget] = useState<AdminDeleteTarget | null>(
+    null
+  );
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [keyword, setKeyword] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('Semua');
@@ -50,6 +72,50 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   useEffect(() => {
     loadCatalog();
   }, [loadCatalog]);
+
+  useEffect(() => {
+    let active = true;
+    if (!isAdmin) {
+      setRunningTxIds(new Set());
+      return;
+    }
+    fetchAllRunningOrderProductIdsAdmin()
+      .then((ids) => {
+        if (active) setRunningTxIds(ids);
+      })
+      .catch(() => {
+        // Pengecekan ulang tetap berjalan di deleteProductByAdmin
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAdmin]);
+
+  const handleConfirmAdminDelete = async (alasan: string) => {
+    if (!isAdmin || !user || !deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    setAdminFeedback(null);
+    try {
+      await deleteProductByAdmin({
+        adminUid: user.id,
+        productId: deleteTarget.id,
+        alasan,
+      });
+      setProducts((prev) => prev.filter((p) => p.id !== deleteTarget.id));
+      setAdminFeedback(
+        `Produk "${deleteTarget.judul}" berhasil dihapus permanen dan dicatat di activity_logs.`
+      );
+      setDeleteTarget(null);
+      onProductMutated?.();
+    } catch (err) {
+      setDeleteError(
+        err instanceof Error ? err.message : 'Gagal menghapus produk.'
+      );
+    } finally {
+      setDeleting(false);
+    }
+  };
 
   const filteredProducts = useMemo(() => {
     const cleanQuery = sanitizeText(keyword, 80).toLowerCase();
@@ -253,6 +319,12 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
         </div>
       )}
 
+      {isAdmin && adminFeedback && (
+        <div className="border border-[#2C2623] bg-[#FAF6EE] p-4 text-sm text-[#2C2623]">
+          {adminFeedback}
+        </div>
+      )}
+
       {loading ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6 lg:gap-8">
           {Array.from({ length: 6 }).map((_, idx) => (
@@ -321,7 +393,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                   )}
                 </div>
               </div>
-              <div className="px-5 pb-5">
+              <div className="px-5 pb-5 space-y-2">
                 <button
                   type="button"
                   onClick={() => onSelectProduct(product)}
@@ -329,10 +401,55 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
                 >
                   Lihat Detail Produk
                 </button>
+
+                {/* Tombol Hapus Produk hanya dirender untuk Admin */}
+                {isAdmin && (() => {
+                  const inTransaction = runningTxIds.has(product.id);
+                  return (
+                    <div className="space-y-1">
+                      <button
+                        type="button"
+                        disabled={inTransaction}
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeleteTarget({
+                            id: product.id,
+                            judul: product.judul,
+                            id_penjual: product.id_penjual,
+                          });
+                        }}
+                        className="w-full py-2 inline-flex items-center justify-center gap-1.5 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Hapus Produk</span>
+                      </button>
+                      {inTransaction && (
+                        <p className="text-[11px] text-[#8B1E24] text-center">
+                          Produk sedang dalam transaksi
+                        </p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </article>
           ))}
         </div>
+      )}
+
+      {isAdmin && (
+        <AdminDeleteProductModal
+          targets={deleteTarget ? [deleteTarget] : []}
+          deleting={deleting}
+          errorMsg={deleteError}
+          onCancel={() => {
+            if (!deleting) {
+              setDeleteTarget(null);
+              setDeleteError(null);
+            }
+          }}
+          onConfirm={handleConfirmAdminDelete}
+        />
       )}
     </section>
   );
