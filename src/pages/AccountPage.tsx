@@ -15,6 +15,7 @@ import {
   loginWithEmailPassword,
   logoutAccount,
   registerBuyerAccount,
+  requestPasswordReset,
   testUnauthorizedAccess,
   updateUserStoreProfile,
 } from '../services/authService';
@@ -65,6 +66,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lockSeconds, setLockSeconds] = useState(0);
+  const [resetMode, setResetMode] = useState(false);
+  const [resetSuccessMsg, setResetSuccessMsg] = useState<string | null>(null);
 
   // Profil publik & akreditasi akun yang sedang login
   const [myStoreSummary, setMyStoreSummary] = useState<SellerFullProfile | null>(null);
@@ -282,8 +285,107 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     );
   }
 
-  // Tampilan saat belum login (Masuk / Daftar)
+  const handleResetPasswordSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setResetSuccessMsg(null);
+    setSubmitting(true);
+    try {
+      await requestPasswordReset(email);
+      setResetSuccessMsg(
+        'Jika email tersebut terdaftar, tautan untuk mengatur ulang password telah dikirim. Periksa kotak masuk atau folder spam Anda.'
+      );
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Gagal mengirim tautan reset password.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Tampilan saat belum login (Masuk / Daftar / Lupa Password)
   if (!user) {
+    if (resetMode) {
+      return (
+        <section className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 sm:py-16">
+          <div className="max-w-md mx-auto border border-[#E2D8C8] bg-[#FAF6EE] p-6 sm:p-8 space-y-6">
+            <div className="space-y-1.5">
+              <p className="text-xs tracking-wider uppercase text-[#615751]">
+                Akses Pengguna loopstyle
+              </p>
+              <h1 className="font-display text-3xl text-[#2C2623]">
+                Atur Ulang Password
+              </h1>
+              <p className="text-sm text-[#615751]">
+                Masukkan email yang Anda gunakan saat mendaftar untuk menerima tautan pembuatan password baru.
+              </p>
+            </div>
+
+            {errorMsg && (
+              <div
+                role="alert"
+                className="border border-[#8B1E24] bg-[#F5F0E6] p-3.5 text-sm text-[#8B1E24]"
+              >
+                {errorMsg}
+              </div>
+            )}
+
+            {resetSuccessMsg && (
+              <div
+                role="status"
+                className="border border-[#2C2623] bg-[#F5F0E6] p-3.5 text-sm text-[#2C2623]"
+              >
+                {resetSuccessMsg}
+              </div>
+            )}
+
+            <form onSubmit={handleResetPasswordSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="reset-email"
+                  className="block text-xs font-medium text-[#2C2623]"
+                >
+                  Email Terdaftar
+                </label>
+                <input
+                  id="reset-email"
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="nama@contoh.com"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full min-h-[44px] py-3 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                {submitting ? 'Mengirim Tautan...' : 'Kirim Tautan Reset Password'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setResetMode(false);
+                  setErrorMsg(null);
+                  setResetSuccessMsg(null);
+                }}
+                className="w-full min-h-[44px] py-2.5 text-sm font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors cursor-pointer"
+              >
+                Kembali ke Halaman Masuk
+              </button>
+            </form>
+          </div>
+        </section>
+      );
+    }
+
     return (
       <section className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 sm:py-16">
         <div className="max-w-md mx-auto border border-[#E2D8C8] bg-[#FAF6EE] p-6 sm:p-8 space-y-6">
@@ -321,9 +423,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
               aria-selected={mode === 'masuk'}
               onClick={() => {
                 setMode('masuk');
+                setResetMode(false);
+                setResetSuccessMsg(null);
                 setErrorMsg(null);
               }}
-              className={`py-2 text-sm font-medium transition-colors cursor-pointer ${
+              className={`min-h-[44px] py-2 text-sm font-medium transition-colors cursor-pointer ${
                 mode === 'masuk'
                   ? 'bg-[#2C2623] text-[#F5F0E6]'
                   : 'text-[#615751] hover:text-[#2C2623]'
@@ -337,9 +441,11 @@ export const AccountPage: React.FC<AccountPageProps> = ({
               aria-selected={mode === 'daftar'}
               onClick={() => {
                 setMode('daftar');
+                setResetMode(false);
+                setResetSuccessMsg(null);
                 setErrorMsg(null);
               }}
-              className={`py-2 text-sm font-medium transition-colors cursor-pointer ${
+              className={`min-h-[44px] py-2 text-sm font-medium transition-colors cursor-pointer ${
                 mode === 'daftar'
                   ? 'bg-[#2C2623] text-[#F5F0E6]'
                   : 'text-[#615751] hover:text-[#2C2623]'
@@ -469,12 +575,27 @@ export const AccountPage: React.FC<AccountPageProps> = ({
             </div>
 
             <div className="space-y-1.5">
-              <label
-                htmlFor="auth-password"
-                className="block text-xs font-medium text-[#2C2623]"
-              >
-                Password
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="auth-password"
+                  className="block text-xs font-medium text-[#2C2623]"
+                >
+                  Password
+                </label>
+                {mode === 'masuk' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setResetMode(true);
+                      setErrorMsg(null);
+                      setResetSuccessMsg(null);
+                    }}
+                    className="text-xs font-medium text-[#8B1E24] hover:underline py-1 cursor-pointer"
+                  >
+                    Lupa password?
+                  </button>
+                )}
+              </div>
               <input
                 id="auth-password"
                 type="password"

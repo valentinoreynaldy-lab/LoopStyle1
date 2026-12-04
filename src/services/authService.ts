@@ -1,5 +1,6 @@
 import {
   createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut,
 } from 'firebase/auth';
@@ -462,6 +463,39 @@ export async function testUnauthorizedAccess(
   }
 
   return { userAccessBlocked, orderAccessBlocked };
+}
+
+/**
+ * Mengirim tautan atur ulang password lewat Firebase Auth tanpa membocorkan
+ * apakah email tersebut terdaftar atau tidak (anti-enumerasi).
+ */
+export async function requestPasswordReset(email: string): Promise<void> {
+  const trimmedEmail = email.trim().toLowerCase();
+  if (!trimmedEmail || !trimmedEmail.includes('@') || trimmedEmail.length < 5) {
+    throw new Error('Masukkan alamat email yang valid.');
+  }
+
+  try {
+    await sendPasswordResetEmail(auth, trimmedEmail);
+  } catch (error: unknown) {
+    const code = (error as { code?: string })?.code || '';
+    // Tetap berhasil secara diam-diam bila email tidak ditemukan agar tidak membocorkan akun terdaftar
+    if (code === 'auth/user-not-found') {
+      return;
+    }
+    if (code === 'auth/invalid-email') {
+      throw new Error('Format email tidak valid.');
+    }
+    if (code === 'auth/too-many-requests') {
+      throw new Error(
+        'Terlalu banyak permintaan reset password. Silakan tunggu beberapa saat lagi.'
+      );
+    }
+    console.error('Gagal mengirim email reset password:', error);
+    throw new Error(
+      'Gagal mengirim tautan reset password. Silakan coba lagi nanti.'
+    );
+  }
 }
 
 /**
