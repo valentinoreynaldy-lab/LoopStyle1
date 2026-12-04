@@ -256,11 +256,16 @@ service cloud.firestore {
     // 2. products (baca publik HANYA untuk status aktif; direservasi hanya terbaca setelah login; penjual kelola miliknya; admin semua)
     match /products/{productId} {
       allow get: if isValidId(productId) && (
-        existing().status_produk == 'aktif' ||
-        (isSignedIn() && existing().status_produk == 'direservasi') ||
-        (isSignedIn() && existing().id_pereservasi == request.auth.uid) ||
-        (isSignedIn() && existing().id_penjual == request.auth.uid) ||
-        isAdmin()
+        (resource == null && isSignedIn()) ||
+        (
+          resource != null && (
+            existing().status_produk == 'aktif' ||
+            (isSignedIn() && existing().status_produk == 'direservasi') ||
+            (isSignedIn() && existing().id_pereservasi == request.auth.uid) ||
+            (isSignedIn() && existing().id_penjual == request.auth.uid) ||
+            isAdmin()
+          )
+        )
       );
       allow list: if resource.data.status_produk == 'aktif' ||
         (isSignedIn() && resource.data.id_pereservasi == request.auth.uid) ||
@@ -423,7 +428,18 @@ service cloud.firestore {
 
     // 4. carts
     match /carts/{cartId} {
-      allow get: if isValidId(cartId) && isSignedIn() && (existing().id_pengguna == request.auth.uid || isAdmin());
+      allow get: if isValidId(cartId) && isSignedIn() && (
+        isAdmin() ||
+        (
+          resource == null &&
+          cartId.size() > request.auth.uid.size() + 1 &&
+          cartId[0:request.auth.uid.size() + 1] == request.auth.uid + '_'
+        ) ||
+        (
+          resource != null &&
+          existing().id_pengguna == request.auth.uid
+        )
+      );
       allow list: if isSignedIn() && (resource.data.id_pengguna == request.auth.uid || isAdmin());
       allow create: if isValidId(cartId) && isSignedIn() && isValidCart(incoming()) &&
         incoming().id_pengguna == request.auth.uid &&
