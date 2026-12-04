@@ -4,6 +4,7 @@ import {
   AdminDeleteProductModal,
   AdminDeleteTarget,
 } from '../components/AdminDeleteProductModal';
+import { AdminOrdersPanel } from '../components/AdminOrdersPanel';
 import { useAuth } from '../contexts/AuthContext';
 import {
   fetchScopedOrders,
@@ -101,8 +102,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     const loadScopedData = async () => {
       setLoadingData(true);
       try {
-        const fetchedOrders = await fetchScopedOrders(user);
-        if (active) setOrders(fetchedOrders);
+        if (user.peran !== 'admin') {
+          const fetchedOrders = await fetchScopedOrders(user);
+          if (active) setOrders(fetchedOrders);
+        }
 
         if (
           user.peran === 'penjual' ||
@@ -372,7 +375,6 @@ export const AccountPage: React.FC<AccountPageProps> = ({
   const isSeller = user.peran === 'penjual' || user.status_penjual === 'aktif';
   const buyerOrders = orders.filter((ord) => ord.id_pembeli === user.id);
   const incomingSellerOrders = orders.filter((ord) => ord.id_penjual === user.id);
-  const displayedOrders = isAdmin ? orders : buyerOrders;
   const roleLabel =
     isAdmin
       ? isSeller
@@ -447,41 +449,47 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
       {/* Ringkasan Data Terbatas Sesuai Peran */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3">
-          <h2 className="font-display text-xl text-[#2C2623]">
-            {isAdmin ? 'Semua Pesanan (Admin)' : 'Pesanan Saya'}
-          </h2>
-          <p className="text-xs text-[#615751]">
-            {isAdmin
-              ? 'Admin dapat membaca seluruh transaksi.'
-              : 'Menampilkan pesanan pembelian milik akun Anda.'}
-          </p>
-          {loadingData ? (
-            <p className="text-sm text-[#615751]">Memuat pesanan...</p>
-          ) : displayedOrders.length === 0 ? (
-            <p className="text-sm text-[#615751]">
-              Belum ada pesanan untuk akun ini.
+        {isAdmin ? (
+          <AdminOrdersPanel />
+        ) : (
+          <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3">
+            <h2 className="font-display text-xl text-[#2C2623]">
+              Pesanan Saya
+            </h2>
+            <p className="text-xs text-[#615751]">
+              Menampilkan pesanan pembelian milik akun Anda.
             </p>
-          ) : (
-            <ul className="divide-y divide-[#E2D8C8] text-sm">
-              {displayedOrders.map((ord) => (
-                <li
-                  key={ord.id}
-                  className="py-2.5 flex items-center justify-between gap-4"
-                >
-                  <span className="text-[#2C2623]">
-                    {ord.id} · {ord.status_pesanan}
-                  </span>
-                  <span className="font-medium text-[#8B1E24] tabular-nums">
-                    {formatRupiah(ord.harga)}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
+            {loadingData ? (
+              <p className="text-sm text-[#615751]">Memuat pesanan...</p>
+            ) : buyerOrders.length === 0 ? (
+              <p className="text-sm text-[#615751]">
+                Belum ada pesanan untuk akun ini.
+              </p>
+            ) : (
+              <ul className="divide-y divide-[#E2D8C8] text-sm">
+                {buyerOrders.map((ord) => (
+                  <li
+                    key={ord.id}
+                    className="py-2.5 flex items-center justify-between gap-4"
+                  >
+                    <span className="text-[#2C2623]">
+                      {ord.id} · {ord.status_pesanan}
+                    </span>
+                    <span className="font-medium text-[#8B1E24] tabular-nums">
+                      {formatRupiah(ord.harga)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
-        <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3">
+        <div
+          className={`border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3 ${
+            isAdmin ? 'lg:col-span-2' : ''
+          }`}
+        >
           <h2 className="font-display text-xl text-[#2C2623]">
             {isAdmin
               ? 'Semua Produk (Admin)'

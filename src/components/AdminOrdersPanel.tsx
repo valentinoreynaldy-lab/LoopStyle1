@@ -1,0 +1,372 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
+import {
+  AdminOrdersOverview,
+  ALL_ORDER_STATUSES,
+  fetchAdminOrdersOverview,
+  PAID_OR_LATER_ORDER_STATUSES,
+} from '../services/adminOrderService';
+import { formatRupiah } from '../services/catalogService';
+import { StatusPesanan } from '../types/database';
+
+function formatWaktuPesanan(ms: number): string {
+  if (!ms) return '-';
+  return new Intl.DateTimeFormat('id-ID', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(ms));
+}
+
+/**
+ * Panel read-only "Semua Pesanan (Admin)":
+ * menampilkan ringkasan jumlah per status & total dana ditahan, filter status,
+ * urutan terbaru, serta baris pesanan yang dapat diklik untuk membuka detail lengkap + escrow.
+ */
+export const AdminOrdersPanel: React.FC = () => {
+  const [overview, setOverview] = useState<AdminOrdersOverview | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'semua' | StatusPesanan>(
+    'semua'
+  );
+  const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+
+  const loadOrders = useCallback(async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const data = await fetchAdminOrdersOverview();
+      setOverview(data);
+    } catch {
+      setErrorMsg('Gagal memuat data lengkap pesanan dan escrow admin.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadOrders();
+  }, [loadOrders]);
+
+  const filteredOrders = useMemo(() => {
+    if (!overview) return [];
+    if (statusFilter === 'semua') return overview.orders;
+    return overview.orders.filter(
+      (item) => item.order.status_pesanan === statusFilter
+    );
+  }, [overview, statusFilter]);
+
+  return (
+    <div className="lg:col-span-2 border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#E2D8C8] pb-4">
+        <div className="space-y-1">
+          <h2 className="font-display text-2xl text-[#2C2623]">
+            Semua Pesanan (Admin)
+          </h2>
+          <p className="text-xs text-[#615751]">
+            Tampilan baca-saja (read-only) untuk memantau seluruh transaksi, perhitungan komisi 10%, dan status dana escrow.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={loadOrders}
+          disabled={loading}
+          className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] disabled:opacity-50 transition-colors self-start cursor-pointer"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          <span>Muat Ulang</span>
+        </button>
+      </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="border border-[#8B1E24] bg-[#F5F0E6] p-4 text-sm text-[#8B1E24]"
+        >
+          {errorMsg}
+        </div>
+      )}
+
+      {loading && !overview ? (
+        <p className="text-sm text-[#615751]">Memuat seluruh data pesanan...</p>
+      ) : overview ? (
+        <>
+          {/* Ringkasan Bagian Atas */}
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-4 space-y-1">
+                <p className="text-xs tracking-wider uppercase text-[#615751]">
+                  Total Dana Sedang Ditahan (Escrow)
+                </p>
+                <p className="text-2xl font-semibold text-[#8B1E24] tabular-nums">
+                  {formatRupiah(overview.totalHeldEscrowAmount)}
+                </p>
+              </div>
+              <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-4 space-y-1">
+                <p className="text-xs tracking-wider uppercase text-[#615751]">
+                  Total Semua Pesanan
+                </p>
+                <p className="text-2xl font-semibold text-[#2C2623] tabular-nums">
+                  {overview.orders.length} pesanan
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-medium text-[#615751]">
+                Jumlah Pesanan per Status
+              </p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                {ALL_ORDER_STATUSES.map((statusKey) => {
+                  const count = overview.countsByStatus[statusKey] || 0;
+                  const active = statusFilter === statusKey;
+                  return (
+                    <button
+                      key={statusKey}
+                      type="button"
+                      onClick={() =>
+                        setStatusFilter(active ? 'semua' : statusKey)
+                      }
+                      className={`border p-2.5 text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[#8B1E24] bg-[#8B1E24] text-[#F5F0E6]'
+                          : 'border-[#E2D8C8] bg-[#F5F0E6] text-[#2C2623] hover:border-[#2C2623]'
+                      }`}
+                    >
+                      <p
+                        className={`text-[11px] truncate ${
+                          active ? 'text-[#F5F0E6]/90' : 'text-[#615751]'
+                        }`}
+                      >
+                        {statusKey}
+                      </p>
+                      <p className="text-base font-semibold tabular-nums mt-0.5">
+                        {count}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Filter Status & Urutan */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-b border-[#E2D8C8] py-3">
+            <div className="flex items-center gap-3">
+              <label
+                htmlFor="admin-order-status-filter"
+                className="text-xs font-medium text-[#2C2623] whitespace-nowrap"
+              >
+                Filter Status:
+              </label>
+              <select
+                id="admin-order-status-filter"
+                value={statusFilter}
+                onChange={(e) =>
+                  setStatusFilter(e.target.value as 'semua' | StatusPesanan)
+                }
+                className="px-3 py-2 text-xs bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+              >
+                <option value="semua">
+                  Semua Status ({overview.orders.length})
+                </option>
+                {ALL_ORDER_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {st} ({overview.countsByStatus[st] || 0})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <p className="text-xs text-[#615751]">
+              Menampilkan {filteredOrders.length} pesanan · Diurutkan dari yang terbaru
+            </p>
+          </div>
+
+          {/* Daftar Pesanan (Klik Baris untuk Detail) */}
+          {filteredOrders.length === 0 ? (
+            <p className="text-sm text-[#615751] py-4">
+              Tidak ada pesanan dengan status ini.
+            </p>
+          ) : (
+            <ul className="divide-y divide-[#E2D8C8] border border-[#E2D8C8] bg-[#F5F0E6]">
+              {filteredOrders.map((item) => {
+                const { order, escrow } = item;
+                const isExpanded = expandedOrderId === order.id;
+                const showBuyerContactAndAddress =
+                  PAID_OR_LATER_ORDER_STATUSES.includes(order.status_pesanan);
+
+                return (
+                  <li key={order.id} className="bg-[#F5F0E6]">
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      onClick={() =>
+                        setExpandedOrderId(isExpanded ? null : order.id)
+                      }
+                      className="w-full p-4 text-left hover:bg-[#EDE5D7]/60 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-3 cursor-pointer"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 text-xs">
+                          <span className="font-semibold text-[#2C2623] tabular-nums">
+                            {order.id}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="px-2 py-0.5 border border-[#E2D8C8] bg-[#FAF6EE] text-[#2C2623] font-medium">
+                            {order.status_pesanan}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-[#615751]">
+                            {escrow
+                              ? `Escrow: ${escrow.status_dana}`
+                              : 'Belum ada dana masuk'}
+                          </span>
+                        </div>
+                        <p className="text-sm font-medium text-[#2C2623] truncate">
+                          {item.productTitle}
+                        </p>
+                        <p className="text-xs text-[#615751]">
+                          Pembeli: {item.buyerName} · {formatWaktuPesanan(item.createdAtMs)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between md:justify-end gap-4 shrink-0">
+                        <div className="text-left md:text-right">
+                          <p className="text-xs text-[#615751]">Total Pesanan</p>
+                          <p className="text-sm font-semibold text-[#8B1E24] tabular-nums">
+                            {formatRupiah(item.totalTagihan)}
+                          </p>
+                        </div>
+                        {isExpanded ? (
+                          <ChevronUp className="w-4 h-4 text-[#615751]" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-[#615751]" />
+                        )}
+                      </div>
+                    </button>
+
+                    {isExpanded && (
+                      <div className="px-4 pb-5 pt-3 border-t border-[#E2D8C8] bg-[#FAF6EE] space-y-4 text-xs sm:text-sm">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div className="space-y-1.5">
+                            <p className="text-xs tracking-wider uppercase text-[#615751]">
+                              Informasi Transaksi
+                            </p>
+                            <p className="text-[#2C2623]">
+                              <span className="text-[#615751]">Judul Produk:</span>{' '}
+                              <span className="font-medium">{item.productTitle}</span>
+                            </p>
+                            <p className="text-[#2C2623]">
+                              <span className="text-[#615751]">Nama Pembeli:</span>{' '}
+                              {item.buyerName}
+                            </p>
+                            <p className="text-[#2C2623]">
+                              <span className="text-[#615751]">Penjual:</span>{' '}
+                              {item.sellerName !== order.id_penjual
+                                ? `${item.sellerName} (${order.id_penjual})`
+                                : order.id_penjual}
+                            </p>
+                            <p className="text-[#2C2623]">
+                              <span className="text-[#615751]">Status Pesanan:</span>{' '}
+                              <span className="font-medium">{order.status_pesanan}</span>
+                            </p>
+                            <p className="text-[#2C2623]">
+                              <span className="text-[#615751]">Waktu Dibuat:</span>{' '}
+                              {formatWaktuPesanan(item.createdAtMs)}
+                            </p>
+                          </div>
+
+                          <div className="space-y-1.5">
+                            <p className="text-xs tracking-wider uppercase text-[#615751]">
+                              Rincian Biaya &amp; Komisi
+                            </p>
+                            <div className="flex justify-between gap-4">
+                              <span className="text-[#615751]">Harga Barang</span>
+                              <span className="text-[#2C2623] tabular-nums">
+                                {formatRupiah(order.harga)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between gap-4">
+                              <span className="text-[#615751]">Ongkir</span>
+                              <span className="text-[#2C2623] tabular-nums">
+                                {formatRupiah(order.ongkir)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between gap-4 font-semibold border-t border-[#E2D8C8] pt-1">
+                              <span className="text-[#2C2623]">Total</span>
+                              <span className="text-[#8B1E24] tabular-nums">
+                                {formatRupiah(item.totalTagihan)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between gap-4">
+                              <span className="text-[#615751]">
+                                Komisi 10% (hitungan)
+                              </span>
+                              <span className="text-[#2C2623] tabular-nums font-medium">
+                                {formatRupiah(item.komisiHitung)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-[#E2D8C8] pt-3">
+                          <div className="space-y-1">
+                            <p className="text-xs tracking-wider uppercase text-[#615751]">
+                              Status Escrow
+                            </p>
+                            {escrow ? (
+                              <div className="space-y-0.5 text-[#2C2623]">
+                                <p>
+                                  <span className="text-[#615751]">Status Dana:</span>{' '}
+                                  <span className="font-semibold text-[#8B1E24]">
+                                    {escrow.status_dana}
+                                  </span>
+                                </p>
+                                <p className="tabular-nums">
+                                  <span className="text-[#615751]">Jumlah Dana:</span>{' '}
+                                  <span className="font-medium">
+                                    {formatRupiah(escrow.jumlah)}
+                                  </span>
+                                </p>
+                              </div>
+                            ) : (
+                              <p className="text-[#615751] font-medium">
+                                Belum ada dana masuk
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="space-y-1">
+                            <p className="text-xs tracking-wider uppercase text-[#615751]">
+                              Alamat &amp; Kontak Pembeli
+                            </p>
+                            {showBuyerContactAndAddress ? (
+                              <div className="space-y-0.5 text-[#2C2623]">
+                                <p>
+                                  <span className="text-[#615751]">Kontak Pembeli:</span>{' '}
+                                  {item.buyerContact}
+                                </p>
+                                <p>
+                                  <span className="text-[#615751]">Alamat Pengiriman:</span>{' '}
+                                  {order.alamat_pengiriman || '-'}
+                                </p>
+                              </div>
+                            ) : (
+                              <p className="text-xs text-[#615751]">
+                                Alamat dan kontak pembeli hanya ditampilkan jika status pesanan sudah dibayar atau lebih.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      ) : null}
+    </div>
+  );
+};
