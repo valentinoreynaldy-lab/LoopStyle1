@@ -183,12 +183,13 @@ service cloud.firestore {
       return data.keys().hasAll(['siapa', 'aksi', 'status_lama', 'status_baru', 'waktu']) &&
         data.keys().hasOnly([
           'siapa', 'aksi', 'status_lama', 'status_baru', 'waktu',
-          'id_produk', 'judul_produk', 'id_penjual', 'alasan', 'harga_lama', 'harga_baru'
+          'id_order', 'id_produk', 'judul_produk', 'id_penjual', 'alasan', 'harga_lama', 'harga_baru'
         ]) &&
         data.siapa is string && data.siapa.size() >= 1 && data.siapa.size() <= 128 &&
         data.aksi is string && data.aksi.size() >= 1 && data.aksi.size() <= 200 &&
         data.status_lama is string && data.status_lama.size() <= 60 &&
         data.status_baru is string && data.status_baru.size() <= 60 &&
+        (!('id_order' in data) || isValidId(data.id_order)) &&
         (!('id_produk' in data) || isValidId(data.id_produk)) &&
         (!('judul_produk' in data) || (data.judul_produk is string && data.judul_produk.size() <= 120)) &&
         (!('id_penjual' in data) || isValidId(data.id_penjual)) &&
@@ -431,11 +432,40 @@ service cloud.firestore {
         )
       );
       allow update: if isValidId(orderId) && isSignedIn() && isValidOrder(incoming()) && (
-        isAdmin() ||
+        (
+          isAdmin() &&
+          (
+            (
+              existing().status_pesanan == 'menunggu_bayar' &&
+              incoming().status_pesanan == 'dibatalkan' &&
+              incoming().id == existing().id &&
+              incoming().id_pembeli == existing().id_pembeli &&
+              incoming().id_penjual == existing().id_penjual &&
+              incoming().id_produk == existing().id_produk &&
+              incoming().harga == existing().harga &&
+              incoming().ongkir == existing().ongkir &&
+              incoming().komisi == existing().komisi &&
+              incoming().waktu_dibuat == existing().waktu_dibuat &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status_pesanan'])
+            ) ||
+            (
+              incoming().status_pesanan != 'dibatalkan' &&
+              existing().status_pesanan != 'selesai' &&
+              existing().status_pesanan != 'refund' &&
+              existing().status_pesanan != 'dibatalkan' &&
+              incoming().id == existing().id &&
+              incoming().id_pembeli == existing().id_pembeli &&
+              incoming().id_penjual == existing().id_penjual &&
+              incoming().id_produk == existing().id_produk &&
+              incoming().waktu_dibuat == existing().waktu_dibuat
+            )
+          )
+        ) ||
         (
           existing().status_pesanan != 'selesai' &&
           existing().status_pesanan != 'refund' &&
           existing().status_pesanan != 'dibatalkan' &&
+          incoming().status_pesanan != 'dibatalkan' &&
           incoming().id == existing().id &&
           incoming().id_pembeli == existing().id_pembeli &&
           incoming().id_penjual == existing().id_penjual &&

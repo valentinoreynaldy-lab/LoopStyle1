@@ -134,6 +134,7 @@ export interface ActivityLogDoc {
   aksi: string;
   status_lama: string;
   status_baru: string;
+  id_order?: string;
   id_produk?: string;
   judul_produk?: string;
   id_penjual?: string;

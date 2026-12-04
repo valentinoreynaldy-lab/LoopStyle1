@@ -450,7 +450,21 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       {/* Ringkasan Data Terbatas Sesuai Peran */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {isAdmin ? (
-          <AdminOrdersPanel />
+          <AdminOrdersPanel
+            onOrderCancelled={async () => {
+              try {
+                const [fetchedProducts, txIds] = await Promise.all([
+                  fetchScopedSellerProducts(user),
+                  fetchAllRunningOrderProductIdsAdmin(),
+                ]);
+                setSellerProducts(fetchedProducts);
+                setAdminRunningTxIds(txIds);
+              } catch {
+                // Abaikan jika refresh sekunder gagal; data utama sudah tersimpan
+              }
+              onProductMutated?.();
+            }}
+          />
         ) : (
           <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-3">
             <h2 className="font-display text-xl text-[#2C2623]">

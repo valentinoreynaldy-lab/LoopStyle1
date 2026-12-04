@@ -1,13 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronUp, RefreshCw, XCircle } from 'lucide-react';
+import { useAuth } from '../contexts/AuthContext';
 import {
+  AdminEnrichedOrder,
   AdminOrdersOverview,
   ALL_ORDER_STATUSES,
+  cancelUnpaidOrderByAdmin,
   fetchAdminOrdersOverview,
   PAID_OR_LATER_ORDER_STATUSES,
 } from '../services/adminOrderService';
 import { formatRupiah } from '../services/catalogService';
 import { StatusPesanan } from '../types/database';
+import { AdminCancelOrderModal } from './AdminCancelOrderModal';
+
+interface AdminOrdersPanelProps {
+  onOrderCancelled?: () => void;
+}
 
 function formatWaktuPesanan(ms: number): string {
   if (!ms) return '-';
@@ -18,11 +26,16 @@ function formatWaktuPesanan(ms: number): string {
 }
 
 /**
- * Panel read-only "Semua Pesanan (Admin)":
+ * Panel "Semua Pesanan (Admin)":
  * menampilkan ringkasan jumlah per status & total dana ditahan, filter status,
- * urutan terbaru, serta baris pesanan yang dapat diklik untuk membuka detail lengkap + escrow.
+ * urutan terbaru, detail lengkap + escrow, serta tombol pembatalan khusus pesanan menunggu_bayar.
  */
-export const AdminOrdersPanel: React.FC = () => {
+export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
+  onOrderCancelled,
+}) => {
+  const { user, authLoading } = useAuth();
+  const isAdmin = !authLoading && user?.peran === 'admin';
+
   const [overview, setOverview] = useState<AdminOrdersOverview | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -30,6 +43,13 @@ export const AdminOrdersPanel: React.FC = () => {
     'semua'
   );
   const [expandedOrderId, setExpandedOrderId] = useState<string | null>(null);
+
+  const [cancelTarget, setCancelTarget] = useState<AdminEnrichedOrder | null>(
+    null
+  );
+  const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [cancelFeedback, setCancelFeedback] = useState<string | null>(null);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -45,8 +65,9 @@ export const AdminOrdersPanel: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (!isAdmin) return;
     loadOrders();
-  }, [loadOrders]);
+  }, [isAdmin, loadOrders]);
 
   const filteredOrders = useMemo(() => {
     if (!overview) return [];
@@ -56,6 +77,10 @@ export const AdminOrdersPanel: React.FC = () => {
     );
   }, [overview, statusFilter]);
 
+  if (!isAdmin || !user) {
+    return null;
+  }
+
   return (
     <div className="lg:col-span-2 border border-[#E2D8C8] bg-[#FAF6EE] p-6 space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#E2D8C8] pb-4">
@@ -64,7 +89,7 @@ export const AdminOrdersPanel: React.FC = () => {
             Semua Pesanan (Admin)
           </h2>
           <p className="text-xs text-[#615751]">
-            Tampilan baca-saja (read-only) untuk memantau seluruh transaksi, perhitungan komisi 10%, dan status dana escrow.
+            Pantau seluruh transaksi, perhitungan komisi 10%, dan status dana escrow. Pesanan berstatus menunggu_bayar dapat dibatalkan admin untuk melepas reservasi produk.
           </p>
         </div>
 
@@ -85,6 +110,15 @@ export const AdminOrdersPanel: React.FC = () => {
           className="border border-[#8B1E24] bg-[#F5F0E6] p-4 text-sm text-[#8B1E24]"
         >
           {errorMsg}
+        </div>
+      )}
+
+      {cancelFeedback && (
+        <div
+          role="status"
+          className="border border-[#2C2623] bg-[#F5F0E6] p-4 text-sm text-[#2C2623]"
+        >
+          {cancelFeedback}
         </div>
       )}
 
@@ -193,57 +227,74 @@ export const AdminOrdersPanel: React.FC = () => {
               {filteredOrders.map((item) => {
                 const { order, escrow } = item;
                 const isExpanded = expandedOrderId === order.id;
+                const canAdminCancel = order.status_pesanan === 'menunggu_bayar';
                 const showBuyerContactAndAddress =
                   PAID_OR_LATER_ORDER_STATUSES.includes(order.status_pesanan);
 
                 return (
                   <li key={order.id} className="bg-[#F5F0E6]">
-                    <button
-                      type="button"
-                      aria-expanded={isExpanded}
-                      onClick={() =>
-                        setExpandedOrderId(isExpanded ? null : order.id)
-                      }
-                      className="w-full p-4 text-left hover:bg-[#EDE5D7]/60 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-3 cursor-pointer"
-                    >
-                      <div className="space-y-1 min-w-0">
-                        <div className="flex flex-wrap items-center gap-2 text-xs">
-                          <span className="font-semibold text-[#2C2623] tabular-nums">
-                            {order.id}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="px-2 py-0.5 border border-[#E2D8C8] bg-[#FAF6EE] text-[#2C2623] font-medium">
-                            {order.status_pesanan}
-                          </span>
-                          <span aria-hidden="true">·</span>
-                          <span className="text-[#615751]">
-                            {escrow
-                              ? `Escrow: ${escrow.status_dana}`
-                              : 'Belum ada dana masuk'}
-                          </span>
-                        </div>
-                        <p className="text-sm font-medium text-[#2C2623] truncate">
-                          {item.productTitle}
-                        </p>
-                        <p className="text-xs text-[#615751]">
-                          Pembeli: {item.buyerName} · {formatWaktuPesanan(item.createdAtMs)}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center justify-between md:justify-end gap-4 shrink-0">
-                        <div className="text-left md:text-right">
-                          <p className="text-xs text-[#615751]">Total Pesanan</p>
-                          <p className="text-sm font-semibold text-[#8B1E24] tabular-nums">
-                            {formatRupiah(item.totalTagihan)}
+                    <div className="p-4 hover:bg-[#EDE5D7]/60 transition-colors flex flex-col md:flex-row md:items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        aria-expanded={isExpanded}
+                        onClick={() =>
+                          setExpandedOrderId(isExpanded ? null : order.id)
+                        }
+                        className="flex-1 text-left flex flex-col md:flex-row md:items-center justify-between gap-3 min-w-0 cursor-pointer"
+                      >
+                        <div className="space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-semibold text-[#2C2623] tabular-nums">
+                              {order.id}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="px-2 py-0.5 border border-[#E2D8C8] bg-[#FAF6EE] text-[#2C2623] font-medium">
+                              {order.status_pesanan}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <span className="text-[#615751]">
+                              {escrow
+                                ? `Escrow: ${escrow.status_dana}`
+                                : 'Belum ada dana masuk'}
+                            </span>
+                          </div>
+                          <p className="text-sm font-medium text-[#2C2623] truncate">
+                            {item.productTitle}
+                          </p>
+                          <p className="text-xs text-[#615751]">
+                            Pembeli: {item.buyerName} · {formatWaktuPesanan(item.createdAtMs)}
                           </p>
                         </div>
-                        {isExpanded ? (
-                          <ChevronUp className="w-4 h-4 text-[#615751]" />
-                        ) : (
-                          <ChevronDown className="w-4 h-4 text-[#615751]" />
-                        )}
-                      </div>
-                    </button>
+
+                        <div className="flex items-center justify-between md:justify-end gap-4 shrink-0">
+                          <div className="text-left md:text-right">
+                            <p className="text-xs text-[#615751]">Total Pesanan</p>
+                            <p className="text-sm font-semibold text-[#8B1E24] tabular-nums">
+                              {formatRupiah(item.totalTagihan)}
+                            </p>
+                          </div>
+                          {isExpanded ? (
+                            <ChevronUp className="w-4 h-4 text-[#615751]" />
+                          ) : (
+                            <ChevronDown className="w-4 h-4 text-[#615751]" />
+                          )}
+                        </div>
+                      </button>
+
+                      {canAdminCancel && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCancelError(null);
+                            setCancelTarget(item);
+                          }}
+                          className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium border border-[#8B1E24] text-[#8B1E24] bg-[#FAF6EE] hover:bg-[#8B1E24] hover:text-[#F5F0E6] transition-colors whitespace-nowrap shrink-0 self-start md:self-center cursor-pointer"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>Batalkan Pesanan</span>
+                        </button>
+                      )}
+                    </div>
 
                     {isExpanded && (
                       <div className="px-4 pb-5 pt-3 border-t border-[#E2D8C8] bg-[#FAF6EE] space-y-4 text-xs sm:text-sm">
@@ -367,6 +418,45 @@ export const AdminOrdersPanel: React.FC = () => {
           )}
         </>
       ) : null}
+
+      <AdminCancelOrderModal
+        target={cancelTarget}
+        cancelling={cancelling}
+        errorMsg={cancelError}
+        onCancel={() => {
+          if (!cancelling) {
+            setCancelTarget(null);
+            setCancelError(null);
+          }
+        }}
+        onConfirm={async (alasan) => {
+          if (!cancelTarget || user.peran !== 'admin') return;
+          setCancelling(true);
+          setCancelError(null);
+          setCancelFeedback(null);
+          try {
+            await cancelUnpaidOrderByAdmin({
+              adminUid: user.id,
+              orderId: cancelTarget.order.id,
+              alasan,
+            });
+            const cancelledOrderId = cancelTarget.order.id;
+            const productTitle = cancelTarget.productTitle;
+            setCancelTarget(null);
+            setCancelFeedback(
+              `Pesanan ${cancelledOrderId} berhasil dibatalkan. Produk "${productTitle}" kembali aktif, reservasi & item keranjang dilepas, serta tercatat di activity_logs.`
+            );
+            await loadOrders();
+            onOrderCancelled?.();
+          } catch (err) {
+            setCancelError(
+              err instanceof Error ? err.message : 'Gagal membatalkan pesanan.'
+            );
+          } finally {
+            setCancelling(false);
+          }
+        }}
+      />
     </div>
   );
 };

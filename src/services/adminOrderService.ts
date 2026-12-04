@@ -1,4 +1,13 @@
-import { collection, getDocs } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  query,
+  runTransaction,
+  serverTimestamp,
+  where,
+} from 'firebase/firestore';
 import { MARKETPLACE_CONFIG } from '../config/marketplaceConfig';
 import {
   COLLECTIONS,
@@ -8,6 +17,7 @@ import {
   StatusPesanan,
   UserDoc,
 } from '../types/database';
+import { sanitizeText } from '../utils/sanitize';
 import { db, handleFirestoreError, OperationType } from './firebase';
 
 export const ALL_ORDER_STATUSES: StatusPesanan[] = [
@@ -162,4 +172,148 @@ export async function fetchAdminOrdersOverview(): Promise<AdminOrdersOverview> {
     countsByStatus,
     totalHeldEscrowAmount,
   };
+}
+
+/**
+ * Membatalkan pesanan berstatus 'menunggu_bayar' oleh Admin secara atomik:
+ * - Menolak jika status bukan 'menunggu_bayar' (dibayar, dikirim, sengketa, selesai, dll).
+ * - Mengubah status_pesanan menjadi 'dibatalkan'.
+ * - Mengembalikan produk berstatus 'direservasi' menjadi 'aktif' dan melepas reservasi.
+ * - Menghapus item keranjang terkait produk pesanan tersebut.
+ * - Mencatat siapa admin, id_order, alasan, dan waktu ke activity_logs.
+ */
+export async function cancelUnpaidOrderByAdmin(params: {
+  adminUid: string;
+  orderId: string;
+  alasan?: string;
+}): Promise<void> {
+  const { adminUid, orderId, alasan = '' } = params;
+  const cleanReason = sanitizeText(alasan, 400);
+  const orderRef = doc(db, COLLECTIONS.ORDERS, orderId);
+
+  let initialOrder: OrderDoc;
+  try {
+    const initialSnap = await getDoc(orderRef);
+    if (!initialSnap.exists()) {
+      throw new Error('Pesanan tidak ditemukan.');
+    }
+    initialOrder = initialSnap.data() as OrderDoc;
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes('permission')) {
+      throw error;
+    }
+    handleFirestoreError(
+      error,
+      OperationType.GET,
+      `${COLLECTIONS.ORDERS}/${orderId}`
+    );
+  }
+
+  if (initialOrder.status_pesanan !== 'menunggu_bayar') {
+    throw new Error(
+      `Pesanan berstatus "${initialOrder.status_pesanan}" tidak boleh dibatalkan. Hanya pesanan berstatus menunggu_bayar yang dapat dibatalkan.`
+    );
+  }
+
+  // Kumpulkan semua ID keranjang yang menunjuk ke produk pesanan ini untuk dilepas
+  const cartIdsToDelete = new Set<string>([
+    `${initialOrder.id_pembeli}_${initialOrder.id_produk}`,
+  ]);
+  try {
+    const cartSnap = await getDocs(
+      query(
+        collection(db, COLLECTIONS.CARTS),
+        where('id_produk', '==', initialOrder.id_produk)
+      )
+    );
+    cartSnap.docs.forEach((cDoc) => cartIdsToDelete.add(cDoc.id));
+  } catch {
+    // Tetap hapus ID keranjang standar pembeli_produk di dalam transaksi
+  }
+
+  // Cek apakah ada pesanan berjalan lain yang memegang produk yang sama
+  let hasOtherActiveOrder = false;
+  try {
+    const prodOrdersSnap = await getDocs(
+      query(
+        collection(db, COLLECTIONS.ORDERS),
+        where('id_produk', '==', initialOrder.id_produk)
+      )
+    );
+    hasOtherActiveOrder = prodOrdersSnap.docs.some((d) => {
+      const ord = d.data() as OrderDoc;
+      return (
+        ord.id !== orderId &&
+        ['menunggu_bayar', 'dibayar', 'dikirim', 'sengketa'].includes(
+          ord.status_pesanan
+        )
+      );
+    });
+  } catch {
+    hasOtherActiveOrder = false;
+  }
+
+  const logId = `log_admin_cancel_${orderId}_${Date.now()}`;
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const orderSnap = await tx.get(orderRef);
+      if (!orderSnap.exists()) {
+        throw new Error('Pesanan tidak ditemukan.');
+      }
+
+      const order = orderSnap.data() as OrderDoc;
+      if (order.status_pesanan !== 'menunggu_bayar') {
+        throw new Error(
+          `Pesanan berstatus "${order.status_pesanan}" tidak boleh dibatalkan. Hanya pesanan berstatus menunggu_bayar yang dapat dibatalkan.`
+        );
+      }
+
+      const productRef = doc(db, COLLECTIONS.PRODUCTS, order.id_produk);
+      const productSnap = await tx.get(productRef);
+
+      tx.update(orderRef, {
+        status_pesanan: 'dibatalkan',
+      });
+
+      if (productSnap.exists() && !hasOtherActiveOrder) {
+        const product = productSnap.data() as ProductDoc;
+        if (
+          product.status_produk === 'direservasi' ||
+          product.status_produk === 'aktif'
+        ) {
+          tx.update(productRef, {
+            status_produk: 'aktif',
+            id_pereservasi: '',
+            reservasi_hingga: null,
+          });
+        }
+      }
+
+      cartIdsToDelete.forEach((cartId) => {
+        tx.delete(doc(db, COLLECTIONS.CARTS, cartId));
+      });
+
+      tx.set(doc(db, COLLECTIONS.ACTIVITY_LOGS, logId), {
+        siapa: adminUid,
+        aksi: sanitizeText(`Admin batalkan pesanan ${orderId}`, 200),
+        id_order: orderId,
+        id_produk: order.id_produk,
+        id_penjual: order.id_penjual,
+        alasan: cleanReason,
+        status_lama: 'menunggu_bayar',
+        status_baru: 'dibatalkan',
+        waktu: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    if (error instanceof Error && !error.message.includes('permission')) {
+      throw error;
+    }
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `${COLLECTIONS.ORDERS}/${orderId}`
+    );
+  }
 }
