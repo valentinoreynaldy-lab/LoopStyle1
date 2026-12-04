@@ -15,6 +15,11 @@ import {
   deleteProductByAdmin,
   fetchAllRunningOrderProductIdsAdmin,
 } from '../services/productService';
+import {
+  fetchAllSellerDirectory,
+  getSellerMetaFromDirectory,
+  SellerCardMeta,
+} from '../services/storeProfileService';
 import { ProductWithMeasurement } from '../types/database';
 
 interface HomePageProps {
@@ -50,14 +55,22 @@ export const HomePage: React.FC<HomePageProps> = ({
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const [sellerDirectory, setSellerDirectory] = useState<
+    Map<string, SellerCardMeta>
+  >(new Map());
+
   const catalogRef = useRef<HTMLElement | null>(null);
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
     setErrorMessage(null);
     try {
-      const items = await fetchActiveProductsFromFirestore();
+      const [items, directory] = await Promise.all([
+        fetchActiveProductsFromFirestore(),
+        fetchAllSellerDirectory(),
+      ]);
       setProducts(items);
+      setSellerDirectory(directory);
     } catch {
       setErrorMessage(
         'Gagal memuat daftar produk dari Firestore. Periksa koneksi internet atau aturan keamanan database.'
@@ -321,6 +334,10 @@ export const HomePage: React.FC<HomePageProps> = ({
               <ProductCard
                 key={product.id}
                 product={product}
+                sellerMeta={getSellerMetaFromDirectory(
+                  sellerDirectory,
+                  product.id_penjual
+                )}
                 onSelect={onSelectProduct}
                 isAdmin={isAdmin}
                 inTransaction={runningTxIds.has(product.id)}

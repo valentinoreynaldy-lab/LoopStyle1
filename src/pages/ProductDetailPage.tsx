@@ -1,15 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  Award,
   CheckCircle2,
+  MapPin,
   ShoppingBag,
   Star,
+  Store,
   Trash2,
+  User,
 } from 'lucide-react';
 import { doc, getDoc } from 'firebase/firestore';
 import { AdminDeleteProductModal } from '../components/AdminDeleteProductModal';
 import { ProductChatPanel } from '../components/ProductChatPanel';
 import { ProductVisual } from '../components/ProductVisual';
+import { SellerProfileModal } from '../components/SellerProfileModal';
 import { useAuth } from '../contexts/AuthContext';
 import {
   CartItemWithProduct,
@@ -17,15 +22,15 @@ import {
   reserveProductInCart,
 } from '../services/cartCheckoutService';
 import { formatRupiah } from '../services/catalogService';
-import {
-  fetchSellerRatingSummary,
-  SellerRatingSummary,
-} from '../services/chatRatingService';
 import { db } from '../services/firebase';
 import {
   deleteProductByAdmin,
   isProductInRunningTransactionAdmin,
 } from '../services/productService';
+import {
+  fetchSellerFullProfile,
+  SellerFullProfile,
+} from '../services/storeProfileService';
 import {
   COLLECTIONS,
   ProductDoc,
@@ -42,6 +47,7 @@ interface ProductDetailPageProps {
   onOpenCart: () => void;
   onProceedDirectCheckout: (item: CartItemWithProduct) => void;
   onCartChanged: () => void;
+  onSelectProduct?: (product: ProductWithMeasurement) => void;
 }
 
 /**
@@ -58,6 +64,7 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   onOpenCart,
   onProceedDirectCheckout,
   onCartChanged,
+  onSelectProduct,
 }) => {
   const { user, authLoading } = useAuth();
   const safePhotos = product.foto.filter((f) => isSafeImageSrc(f));
@@ -83,15 +90,22 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
   const [showAdminDeleteModal, setShowAdminDeleteModal] = useState(false);
   const [adminDeleting, setAdminDeleting] = useState(false);
   const [adminDeleteError, setAdminDeleteError] = useState<string | null>(null);
-  const [sellerRating, setSellerRating] = useState<SellerRatingSummary | null>(
+  const [sellerProfile, setSellerProfile] = useState<SellerFullProfile | null>(
     null
   );
+  const [loadingSellerProfile, setLoadingSellerProfile] = useState(true);
+  const [showSellerModal, setShowSellerModal] = useState(false);
 
   useEffect(() => {
     let active = true;
-    fetchSellerRatingSummary(product.id_penjual).then((summary) => {
-      if (active) setSellerRating(summary);
-    });
+    setLoadingSellerProfile(true);
+    fetchSellerFullProfile(product.id_penjual)
+      .then((profile) => {
+        if (active) setSellerProfile(profile);
+      })
+      .finally(() => {
+        if (active) setLoadingSellerProfile(false);
+      });
     return () => {
       active = false;
     };
@@ -342,16 +356,77 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
                   <CheckCircle2 className="w-4 h-4 text-[#8B1E24] shrink-0" />
                   <span>Verified by Curator</span>
                 </span>
-                <span aria-hidden="true" className="text-[#615751]">
-                  ·
-                </span>
-                <span className="inline-flex items-center gap-1 text-[#615751]">
-                  <Star className="w-3.5 h-3.5 text-[#8B1E24] shrink-0" />
-                  <span>
-                    {sellerRating && sellerRating.count > 0
-                      ? `Rating Penjual: ${sellerRating.average} / 5 (${sellerRating.count} ulasan)`
-                      : 'Penjual Baru (Belum ada ulasan)'}
+              </div>
+            )}
+          </div>
+
+          {/* Kartu Penjual, Bintang & Akreditasi */}
+          <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#E2D8C8] bg-[#F5F0E6] text-[11px] font-medium text-[#2C2623]">
+                    {sellerProfile?.tipeAkun === 'thrift_store' ? (
+                      <Store className="w-3 h-3 text-[#8B1E24] shrink-0" />
+                    ) : (
+                      <User className="w-3 h-3 text-[#8B1E24] shrink-0" />
+                    )}
+                    <span>
+                      {sellerProfile?.tipeAkun === 'thrift_store'
+                        ? 'Thrift Store'
+                        : 'Penjual Pribadi'}
+                    </span>
                   </span>
+                  {sellerProfile && (
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#8B1E24] text-[#F5F0E6] text-[11px] font-medium">
+                      <Award className="w-3 h-3 shrink-0" />
+                      <span>{sellerProfile.accreditation.label}</span>
+                    </span>
+                  )}
+                </div>
+
+                <p className="font-display text-lg text-[#2C2623] truncate">
+                  {loadingSellerProfile
+                    ? 'Memuat profil penjual...'
+                    : sellerProfile?.displayName || 'Penjual Terkurasi'}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2.5 text-xs text-[#615751]">
+                  <span className="inline-flex items-center gap-1 text-[#2C2623] font-medium">
+                    <Star className="w-3.5 h-3.5 text-[#8B1E24] fill-[#8B1E24] shrink-0" />
+                    <span className="tabular-nums">
+                      {sellerProfile && sellerProfile.count > 0
+                        ? `${sellerProfile.average.toFixed(1)} / 5 (${sellerProfile.count} ulasan)`
+                        : 'Penjual Baru · Lolos Kurasi'}
+                    </span>
+                  </span>
+                  {sellerProfile?.kota && (
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      <span>{sellerProfile.kota}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setShowSellerModal(true)}
+                className="min-h-[44px] px-4 py-2 text-xs font-medium border border-[#2C2623] text-[#2C2623] hover:bg-[#2C2623] hover:text-[#F5F0E6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Lihat Profil & Ulasan
+              </button>
+            </div>
+
+            {sellerProfile && sellerProfile.reviews.length > 0 && (
+              <div className="pt-2.5 border-t border-[#E2D8C8] text-xs text-[#615751]">
+                <span className="font-medium text-[#2C2623]">
+                  Ulasan Terbaru ({sellerProfile.reviews[0].skor}/5):
+                </span>{' '}
+                <span>
+                  {sellerProfile.reviews[0].komentar
+                    ? `“${sellerProfile.reviews[0].komentar}”`
+                    : 'Pembeli memberikan penilaian bintang penuh.'}
                 </span>
               </div>
             )}
@@ -576,6 +651,15 @@ export const ProductDetailPage: React.FC<ProductDetailPageProps> = ({
             }
           }}
           onConfirm={handleConfirmAdminDelete}
+        />
+      )}
+      {showSellerModal && (
+        <SellerProfileModal
+          profile={sellerProfile}
+          loading={loadingSellerProfile}
+          currentProductId={product.id}
+          onClose={() => setShowSellerModal(false)}
+          onSelectProduct={onSelectProduct}
         />
       )}
     </section>

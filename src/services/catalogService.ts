@@ -8,7 +8,12 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { SEED_MEASUREMENTS, SEED_PRODUCTS, SEED_USERS } from '../data/seedData';
+import {
+  SEED_MEASUREMENTS,
+  SEED_PRODUCTS,
+  SEED_STORE_PROFILES,
+  SEED_USERS,
+} from '../data/seedData';
 import {
   COLLECTIONS,
   ProductDoc,
@@ -89,6 +94,13 @@ export async function seedInitialDatabaseAsAdmin(): Promise<ProductWithMeasureme
 
   for (const user of SEED_USERS) {
     batch.set(doc(db, COLLECTIONS.USERS, user.id), user);
+  }
+
+  for (const storeProfile of SEED_STORE_PROFILES) {
+    batch.set(
+      doc(db, COLLECTIONS.STORE_PROFILES, storeProfile.id),
+      storeProfile
+    );
   }
 
   for (const product of SEED_PRODUCTS) {

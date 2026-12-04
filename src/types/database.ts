@@ -24,9 +24,12 @@ export type PeranPengguna = 'pembeli' | 'penjual' | 'admin';
 
 export type StatusPenjual = 'nonaktif' | 'menunggu_verifikasi' | 'aktif';
 
+export type TipeAkun = 'personal' | 'thrift_store';
+
 // --- Nama Koleksi Firestore ---
 export const COLLECTIONS = {
   USERS: 'users',
+  STORE_PROFILES: 'store_profiles',
   PRODUCTS: 'products',
   PRODUCT_MEASUREMENTS: 'product_measurements',
   CARTS: 'carts',
@@ -39,7 +42,7 @@ export const COLLECTIONS = {
   ACTIVITY_LOGS: 'activity_logs',
 } as const;
 
-// --- 11 Entitas Database ---
+// --- 12 Entitas Database ---
 export interface UserDoc {
   id: string;
   nama: string;
@@ -47,6 +50,16 @@ export interface UserDoc {
   peran: PeranPengguna;
   status_penjual: StatusPenjual;
   rekening_simulasi: string;
+  tipe_akun?: TipeAkun;
+  nama_toko?: string;
+}
+
+export interface StoreProfileDoc {
+  id: string;
+  nama_tampilan: string;
+  tipe_akun: TipeAkun;
+  kota?: string;
+  bio_singkat?: string;
 }
 
 export interface ProductDoc {

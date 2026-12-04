@@ -12,6 +12,11 @@ import {
   deleteProductByAdmin,
   fetchAllRunningOrderProductIdsAdmin,
 } from '../services/productService';
+import {
+  fetchAllSellerDirectory,
+  getSellerMetaFromDirectory,
+  SellerCardMeta,
+} from '../services/storeProfileService';
 import { ProductWithMeasurement } from '../types/database';
 import { ALLOWED_CATEGORIES, sanitizeText } from '../utils/sanitize';
 
@@ -54,12 +59,20 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   const [conditionFilter, setConditionFilter] =
     useState<ConditionFilter>('semua');
 
+  const [sellerDirectory, setSellerDirectory] = useState<
+    Map<string, SellerCardMeta>
+  >(new Map());
+
   const loadCatalog = useCallback(async () => {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const items = await fetchActiveProductsFromFirestore();
+      const [items, directory] = await Promise.all([
+        fetchActiveProductsFromFirestore(),
+        fetchAllSellerDirectory(),
+      ]);
       setProducts(items);
+      setSellerDirectory(directory);
     } catch {
       setErrorMsg('Gagal memuat katalog produk dari database.');
     } finally {
@@ -371,6 +384,10 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
             <ProductCard
               key={product.id}
               product={product}
+              sellerMeta={getSellerMetaFromDirectory(
+                sellerDirectory,
+                product.id_penjual
+              )}
               onSelect={onSelectProduct}
               isAdmin={isAdmin}
               inTransaction={runningTxIds.has(product.id)}

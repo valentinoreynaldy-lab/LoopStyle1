@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { LogOut, ShieldCheck, Trash2 } from 'lucide-react';
+import { Award, LogOut, ShieldCheck, Star, Store, Trash2, User } from 'lucide-react';
 import {
   AdminDeleteProductModal,
   AdminDeleteTarget,
@@ -16,6 +16,7 @@ import {
   logoutAccount,
   registerBuyerAccount,
   testUnauthorizedAccess,
+  updateUserStoreProfile,
 } from '../services/authService';
 import {
   EnrichedUserOrder,
@@ -25,7 +26,12 @@ import {
   deleteProductByAdmin,
   fetchAllRunningOrderProductIdsAdmin,
 } from '../services/productService';
-import { ProductDoc, UserDoc } from '../types/database';
+import {
+  fetchSellerFullProfile,
+  resolveStoreDisplayName,
+  SellerFullProfile,
+} from '../services/storeProfileService';
+import { ProductDoc, TipeAkun, UserDoc } from '../types/database';
 
 interface AccountPageProps {
   authNotice?: string | null;
@@ -52,11 +58,25 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
   const [mode, setMode] = useState<AuthMode>('masuk');
   const [nama, setNama] = useState('');
+  const [tipeAkun, setTipeAkun] = useState<TipeAkun>('personal');
+  const [namaToko, setNamaToko] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [lockSeconds, setLockSeconds] = useState(0);
+
+  // Profil publik & akreditasi akun yang sedang login
+  const [myStoreSummary, setMyStoreSummary] = useState<SellerFullProfile | null>(null);
+  const [editingProfile, setEditingProfile] = useState(false);
+  const [editNama, setEditNama] = useState('');
+  const [editTipeAkun, setEditTipeAkun] = useState<TipeAkun>('personal');
+  const [editNamaToko, setEditNamaToko] = useState('');
+  const [editKota, setEditKota] = useState('');
+  const [editBio, setEditBio] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileNotice, setProfileNotice] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
 
   // Data ter-filter sesuai aturan Firestore Security Rules
   const [buyerOrders, setBuyerOrders] = useState<EnrichedUserOrder[]>([]);
@@ -117,6 +137,16 @@ export const AccountPage: React.FC<AccountPageProps> = ({
         const txIds = await fetchAllRunningOrderProductIdsAdmin();
         setAdminRunningTxIds(txIds);
       }
+
+      const storeProfile = await fetchSellerFullProfile(currentUser.id);
+      setMyStoreSummary(storeProfile);
+      setEditNama(currentUser.nama);
+      setEditTipeAkun(
+        currentUser.tipe_akun || storeProfile.tipeAkun || 'personal'
+      );
+      setEditNamaToko(currentUser.nama_toko || '');
+      setEditKota(storeProfile.kota || '');
+      setEditBio(storeProfile.bioSingkat || '');
     } catch {
       // Error sudah dicatat secara aman di console
     } finally {
@@ -130,6 +160,8 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       setSellerOrders([]);
       setSellerProducts([]);
       setAdminRunningTxIds(new Set());
+      setMyStoreSummary(null);
+      setEditingProfile(false);
       setSecurityTestResult(null);
       return;
     }
@@ -156,7 +188,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     try {
       let authenticatedUser: UserDoc;
       if (mode === 'daftar') {
-        authenticatedUser = await registerBuyerAccount(nama, email, password);
+        authenticatedUser = await registerBuyerAccount(nama, email, password, {
+          tipeAkun,
+          namaToko,
+        });
       } else {
         authenticatedUser = await loginWithEmailPassword(email, password);
       }
@@ -170,6 +205,34 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       setLockSeconds(getRemainingLockoutSeconds());
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user) return;
+    setSavingProfile(true);
+    setProfileError(null);
+    setProfileNotice(null);
+    try {
+      const updated = await updateUserStoreProfile(user, {
+        nama: editNama,
+        tipeAkun: editTipeAkun,
+        namaToko: editNamaToko,
+        kota: editKota,
+        bioSingkat: editBio,
+      });
+      setUserProfile(updated);
+      const refreshed = await fetchSellerFullProfile(updated.id);
+      setMyStoreSummary(refreshed);
+      setEditingProfile(false);
+      setProfileNotice('Profil & identitas tampilan berhasil diperbarui.');
+    } catch (err) {
+      setProfileError(
+        err instanceof Error ? err.message : 'Gagal memperbarui profil.'
+      );
+    } finally {
+      setSavingProfile(false);
     }
   };
 
@@ -297,25 +360,94 @@ export const AccountPage: React.FC<AccountPageProps> = ({
 
           <form onSubmit={handleSubmit} className="space-y-4">
             {mode === 'daftar' && (
-              <div className="space-y-1.5">
-                <label
-                  htmlFor="auth-nama"
-                  className="block text-xs font-medium text-[#2C2623]"
-                >
-                  Nama Lengkap
-                </label>
-                <input
-                  id="auth-nama"
-                  type="text"
-                  required
-                  minLength={2}
-                  maxLength={100}
-                  value={nama}
-                  onChange={(e) => setNama(e.target.value)}
-                  placeholder="Contoh: Sinta Dewi"
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
-                />
-              </div>
+              <>
+                <div className="space-y-2">
+                  <span className="block text-xs font-medium text-[#2C2623]">
+                    Jenis Akun Anda
+                  </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setTipeAkun('personal')}
+                      className={`min-h-[44px] p-3 text-left border transition-colors cursor-pointer space-y-1 ${
+                        tipeAkun === 'personal'
+                          ? 'border-[#8B1E24] bg-[#F5F0E6]'
+                          : 'border-[#E2D8C8] bg-transparent hover:border-[#2C2623]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-[#2C2623]">
+                        <User className="w-3.5 h-3.5 text-[#8B1E24] shrink-0" />
+                        <span>Pengguna Pribadi</span>
+                      </span>
+                      <span className="block text-[11px] text-[#615751] leading-snug">
+                        Belanja atau jual baju preloved dari lemari sendiri
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTipeAkun('thrift_store')}
+                      className={`min-h-[44px] p-3 text-left border transition-colors cursor-pointer space-y-1 ${
+                        tipeAkun === 'thrift_store'
+                          ? 'border-[#8B1E24] bg-[#F5F0E6]'
+                          : 'border-[#E2D8C8] bg-transparent hover:border-[#2C2623]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-1.5 text-xs font-semibold text-[#2C2623]">
+                        <Store className="w-3.5 h-3.5 text-[#8B1E24] shrink-0" />
+                        <span>Thrift Store / Toko</span>
+                      </span>
+                      <span className="block text-[11px] text-[#615751] leading-snug">
+                        Akun toko thrift yang rutin menjual kurasi pilihan
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {tipeAkun === 'thrift_store' && (
+                  <div className="space-y-1.5">
+                    <label
+                      htmlFor="auth-nama-toko"
+                      className="block text-xs font-medium text-[#2C2623]"
+                    >
+                      Nama Thrift Store
+                    </label>
+                    <input
+                      id="auth-nama-toko"
+                      type="text"
+                      required
+                      minLength={2}
+                      maxLength={80}
+                      value={namaToko}
+                      onChange={(e) => setNamaToko(e.target.value)}
+                      placeholder="Contoh: Lemari Vintage Jakarta"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                    />
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="auth-nama"
+                    className="block text-xs font-medium text-[#2C2623]"
+                  >
+                    {tipeAkun === 'thrift_store'
+                      ? 'Nama Pemilik / Penanggung Jawab'
+                      : 'Nama Lengkap'}
+                  </label>
+                  <input
+                    id="auth-nama"
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={100}
+                    value={nama}
+                    onChange={(e) => setNama(e.target.value)}
+                    placeholder="Contoh: Sinta Dewi"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                  />
+                </div>
+              </>
             )}
 
             <div className="space-y-1.5">
@@ -332,7 +464,7 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="nama@contoh.com"
-                className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
               />
             </div>
 
@@ -351,14 +483,14 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Minimal 6 karakter"
-                className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
               />
             </div>
 
             <button
               type="submit"
               disabled={submitting || (mode === 'masuk' && lockSeconds > 0)}
-              className="w-full py-3 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+              className="w-full min-h-[44px] py-3 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
             >
               {submitting
                 ? 'Memproses...'
@@ -366,7 +498,9 @@ export const AccountPage: React.FC<AccountPageProps> = ({
                   ? `Tunggu ${lockSeconds} detik`
                   : mode === 'masuk'
                     ? 'Masuk'
-                    : 'Daftar sebagai Pembeli'}
+                    : tipeAkun === 'thrift_store'
+                      ? 'Daftar sebagai Thrift Store'
+                      : 'Daftar sebagai Pengguna'}
             </button>
           </form>
         </div>
@@ -386,67 +520,279 @@ export const AccountPage: React.FC<AccountPageProps> = ({
         ? 'Pembeli & Penjual'
         : 'Pembeli';
 
+  const displayStoreName = resolveStoreDisplayName(user);
+  const accountTypeLabel =
+    user.tipe_akun === 'thrift_store' ? 'Thrift Store / Toko' : 'Pengguna Pribadi';
+
   return (
-    <section className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 sm:py-16 space-y-10">
+    <section className="max-w-[1200px] mx-auto px-4 sm:px-6 py-10 sm:py-16 space-y-10">
       {/* Kartu Profil Akun */}
-      <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-6 sm:p-8 flex flex-col md:flex-row md:items-start justify-between gap-6">
-        <div className="space-y-3">
-          <div className="text-xs text-[#615751] flex flex-wrap items-center gap-2">
-            <span>Akun Terdaftar</span>
-            <span aria-hidden="true">·</span>
-            <span>Peran: {roleLabel}</span>
-            <span aria-hidden="true">·</span>
-            <span>Status Penjual: {user.status_penjual}</span>
+      <div className="border border-[#E2D8C8] bg-[#FAF6EE] p-5 sm:p-8 space-y-6">
+        <div className="flex flex-col md:flex-row md:items-start justify-between gap-6">
+          <div className="space-y-3">
+            <div className="text-xs text-[#615751] flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#E2D8C8] bg-[#F5F0E6] text-[#2C2623] font-medium">
+                {user.tipe_akun === 'thrift_store' ? (
+                  <Store className="w-3.5 h-3.5 text-[#8B1E24]" />
+                ) : (
+                  <User className="w-3.5 h-3.5 text-[#8B1E24]" />
+                )}
+                <span>{accountTypeLabel}</span>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>Peran: {roleLabel}</span>
+              <span aria-hidden="true">·</span>
+              <span>Status Penjual: {user.status_penjual}</span>
+            </div>
+
+            <div>
+              <h1 className="font-display text-3xl text-[#2C2623]">
+                {displayStoreName}
+              </h1>
+              {user.tipe_akun === 'thrift_store' &&
+                displayStoreName !== user.nama && (
+                  <p className="text-xs text-[#615751] mt-0.5">
+                    Pemilik: {user.nama}
+                  </p>
+                )}
+            </div>
+
+            <div className="text-sm text-[#615751] space-y-1">
+              <p>Email: {user.email}</p>
+              <p className="tabular-nums">ID Akun: {user.id}</p>
+              <p>
+                Rekening Simulasi:{' '}
+                {user.rekening_simulasi ? user.rekening_simulasi : 'Belum diisi'}
+              </p>
+              {myStoreSummary?.kota && <p>Kota: {myStoreSummary.kota}</p>}
+              {myStoreSummary?.bioSingkat && (
+                <p className="text-xs text-[#615751]">
+                  Bio: {myStoreSummary.bioSingkat}
+                </p>
+              )}
+            </div>
+
+            {(isSeller || (myStoreSummary && myStoreSummary.count > 0)) &&
+              myStoreSummary && (
+                <div className="pt-1 flex flex-wrap items-center gap-2.5 text-xs">
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#8B1E24] text-[#F5F0E6] font-medium">
+                    <Award className="w-3.5 h-3.5 shrink-0" />
+                    <span>Akreditasi: {myStoreSummary.accreditation.label}</span>
+                  </span>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 border border-[#E2D8C8] bg-[#F5F0E6] text-[#2C2623]">
+                    <Star className="w-3.5 h-3.5 text-[#8B1E24] fill-[#8B1E24] shrink-0" />
+                    <span className="tabular-nums">
+                      {myStoreSummary.count > 0
+                        ? `${myStoreSummary.average} / 5 (${myStoreSummary.count} ulasan)`
+                        : 'Belum ada ulasan pembeli'}
+                    </span>
+                  </span>
+                </div>
+              )}
           </div>
 
-          <h1 className="font-display text-3xl text-[#2C2623]">{user.nama}</h1>
-
-          <div className="text-sm text-[#615751] space-y-1">
-            <p>Email: {user.email}</p>
-            <p className="tabular-nums">ID Akun: {user.id}</p>
-            <p>
-              Rekening Simulasi:{' '}
-              {user.rekening_simulasi ? user.rekening_simulasi : 'Belum diisi'}
-            </p>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setEditingProfile((prev) => !prev);
+                setProfileError(null);
+                setProfileNotice(null);
+              }}
+              className="min-h-[44px] px-4 py-2.5 text-sm font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {editingProfile ? 'Tutup Edit Profil' : 'Ubah Profil & Tipe Akun'}
+            </button>
+            {isAdmin && onNavigateAdminCuration && (
+              <button
+                type="button"
+                onClick={onNavigateAdminCuration}
+                className="min-h-[44px] px-4 py-2.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Kurasi Produk Admin
+              </button>
+            )}
+            {isSeller ? (
+              <button
+                type="button"
+                onClick={onNavigateSell}
+                className="min-h-[44px] px-4 py-2.5 text-sm font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Produk Saya
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onNavigateSell}
+                className="min-h-[44px] px-4 py-2.5 text-sm font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Aktifkan Mode Penjual
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-[#2C2623] text-[#F5F0E6] hover:bg-[#8B1E24] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Keluar</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          {isAdmin && onNavigateAdminCuration && (
-            <button
-              type="button"
-              onClick={onNavigateAdminCuration}
-              className="px-4 py-2.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Kurasi Produk Admin
-            </button>
-          )}
-          {isSeller ? (
-            <button
-              type="button"
-              onClick={onNavigateSell}
-              className="px-4 py-2.5 text-sm font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Produk Saya
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={onNavigateSell}
-              className="px-4 py-2.5 text-sm font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Aktifkan Mode Penjual
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={handleLogout}
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium bg-[#2C2623] text-[#F5F0E6] hover:bg-[#8B1E24] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        {profileNotice && (
+          <div className="border border-[#2C2623] bg-[#F5F0E6] p-3 text-sm text-[#2C2623]">
+            {profileNotice}
+          </div>
+        )}
+
+        {editingProfile && (
+          <form
+            onSubmit={handleSaveProfile}
+            className="border-t border-[#E2D8C8] pt-5 space-y-4 max-w-2xl"
           >
-            <LogOut className="w-4 h-4" />
-            <span>Keluar</span>
-          </button>
-        </div>
+            <h2 className="font-display text-lg text-[#2C2623]">
+              Ubah Identitas Tampilan & Tipe Akun
+            </h2>
+
+            {profileError && (
+              <div className="border border-[#8B1E24] bg-[#F5F0E6] p-3 text-sm text-[#8B1E24]">
+                {profileError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setEditTipeAkun('personal')}
+                className={`min-h-[44px] p-3 text-left border transition-colors cursor-pointer ${
+                  editTipeAkun === 'personal'
+                    ? 'border-[#8B1E24] bg-[#F5F0E6]'
+                    : 'border-[#E2D8C8] bg-transparent'
+                }`}
+              >
+                <span className="text-xs font-semibold text-[#2C2623] block">
+                  Pengguna Pribadi
+                </span>
+                <span className="text-[11px] text-[#615751]">
+                  Tampil menggunakan nama pribadi Anda
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditTipeAkun('thrift_store')}
+                className={`min-h-[44px] p-3 text-left border transition-colors cursor-pointer ${
+                  editTipeAkun === 'thrift_store'
+                    ? 'border-[#8B1E24] bg-[#F5F0E6]'
+                    : 'border-[#E2D8C8] bg-transparent'
+                }`}
+              >
+                <span className="text-xs font-semibold text-[#2C2623] block">
+                  Thrift Store / Toko
+                </span>
+                <span className="text-[11px] text-[#615751]">
+                  Tampil menggunakan nama toko thrift
+                </span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="edit-nama"
+                  className="block text-xs font-medium text-[#2C2623]"
+                >
+                  Nama Lengkap
+                </label>
+                <input
+                  id="edit-nama"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={100}
+                  value={editNama}
+                  onChange={(e) => setEditNama(e.target.value)}
+                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                />
+              </div>
+
+              {editTipeAkun === 'thrift_store' && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="edit-nama-toko"
+                    className="block text-xs font-medium text-[#2C2623]"
+                  >
+                    Nama Thrift Store
+                  </label>
+                  <input
+                    id="edit-nama-toko"
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    value={editNamaToko}
+                    onChange={(e) => setEditNamaToko(e.target.value)}
+                    placeholder="Contoh: Lemari Vintage Bandung"
+                    className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="edit-kota"
+                  className="block text-xs font-medium text-[#2C2623]"
+                >
+                  Kota (Opsional)
+                </label>
+                <input
+                  id="edit-kota"
+                  type="text"
+                  maxLength={60}
+                  value={editKota}
+                  onChange={(e) => setEditKota(e.target.value)}
+                  placeholder="Contoh: Bandung"
+                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                />
+              </div>
+
+              <div className="space-y-1.5 sm:col-span-2">
+                <label
+                  htmlFor="edit-bio"
+                  className="block text-xs font-medium text-[#2C2623]"
+                >
+                  Bio Singkat Toko / Profil (Opsional)
+                </label>
+                <input
+                  id="edit-bio"
+                  type="text"
+                  maxLength={200}
+                  value={editBio}
+                  onChange={(e) => setEditBio(e.target.value)}
+                  placeholder="Contoh: Kurasi jaket denim & blazer preloved bersih siap pakai."
+                  className="w-full min-h-[44px] px-3 py-2 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="submit"
+                disabled={savingProfile}
+                className="min-h-[44px] px-5 py-2.5 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                {savingProfile ? 'Menyimpan...' : 'Simpan Perubahan'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingProfile(false)}
+                className="min-h-[44px] px-4 py-2.5 text-sm font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+            </div>
+          </form>
+        )}
       </div>
 
       {/* Ringkasan Data Terbatas Sesuai Peran */}

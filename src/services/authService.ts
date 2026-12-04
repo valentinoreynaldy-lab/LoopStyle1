@@ -18,9 +18,12 @@ import {
   COLLECTIONS,
   OrderDoc,
   ProductDoc,
+  TipeAkun,
   UserDoc,
 } from '../types/database';
+import { sanitizeText } from '../utils/sanitize';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import { syncStoreProfileFromUser } from './storeProfileService';
 
 const RATE_LIMIT_KEY = 'loopstyle_login_guard_v1';
 const MAX_FAILED_ATTEMPTS = 5;
@@ -99,18 +102,26 @@ export async function fetchUserProfile(uid: string): Promise<UserDoc | null> {
 }
 
 /**
- * Mendaftar akun baru dengan email + password. Peran otomatis 'pembeli'.
+ * Mendaftar akun baru dengan email + password serta pilihan tipe akun (Personal / Thrift Store).
+ * Peran awal tetap 'pembeli' dan dapat mengaktifkan mode penjual kapan saja lewat Sell with Us.
  */
 export async function registerBuyerAccount(
   nama: string,
   email: string,
-  password: string
+  password: string,
+  options?: { tipeAkun?: TipeAkun; namaToko?: string }
 ): Promise<UserDoc> {
-  const trimmedName = nama.trim();
+  const trimmedName = sanitizeText(nama, 100);
   const trimmedEmail = email.trim().toLowerCase();
+  const tipeAkun: TipeAkun =
+    options?.tipeAkun === 'thrift_store' ? 'thrift_store' : 'personal';
+  const cleanStoreName = sanitizeText(options?.namaToko || '', 80);
 
   if (trimmedName.length < 2 || trimmedName.length > 100) {
     throw new Error('Nama lengkap minimal 2 karakter.');
+  }
+  if (tipeAkun === 'thrift_store' && cleanStoreName.length < 2) {
+    throw new Error('Nama Thrift Store minimal 2 karakter.');
   }
   if (!trimmedEmail.includes('@') || trimmedEmail.length < 5) {
     throw new Error('Format email tidak valid.');
@@ -146,6 +157,8 @@ export async function registerBuyerAccount(
     peran: 'pembeli',
     status_penjual: 'nonaktif',
     rekening_simulasi: '',
+    tipe_akun: tipeAkun,
+    nama_toko: tipeAkun === 'thrift_store' ? cleanStoreName : '',
   };
 
   const userPath = `${COLLECTIONS.USERS}/${uid}`;
@@ -153,6 +166,12 @@ export async function registerBuyerAccount(
     await setDoc(doc(db, COLLECTIONS.USERS, uid), newUser);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, userPath);
+  }
+
+  try {
+    await syncStoreProfileFromUser(newUser);
+  } catch {
+    // Penyelarasan ulang akan dicoba saat sesi aktif berikutnya
   }
 
   return newUser;
@@ -221,6 +240,8 @@ export async function loginWithEmailPassword(
       peran: 'pembeli',
       status_penjual: 'nonaktif',
       rekening_simulasi: '',
+      tipe_akun: 'personal',
+      nama_toko: '',
     };
     try {
       await setDoc(doc(db, COLLECTIONS.USERS, uid), fallbackUser);
@@ -228,6 +249,10 @@ export async function loginWithEmailPassword(
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, `${COLLECTIONS.USERS}/${uid}`);
     }
+  }
+
+  if (profile) {
+    syncStoreProfileFromUser(profile).catch(() => {});
   }
 
   return profile;
@@ -238,11 +263,28 @@ export async function loginWithEmailPassword(
  */
 export async function activateSellerMode(
   user: UserDoc,
-  rekeningSimulasi: string
+  rekeningSimulasi: string,
+  options?: {
+    tipeAkun?: TipeAkun;
+    namaToko?: string;
+    kota?: string;
+    bioSingkat?: string;
+  }
 ): Promise<UserDoc> {
   const cleanAccount = rekeningSimulasi.trim();
   if (cleanAccount.length < 5 || cleanAccount.length > 80) {
     throw new Error('Nomor rekening simulasi harus 5 sampai 80 karakter.');
+  }
+
+  const tipeAkun: TipeAkun =
+    options?.tipeAkun || user.tipe_akun || 'personal';
+  const cleanStoreName = sanitizeText(
+    options?.namaToko !== undefined ? options.namaToko : user.nama_toko || '',
+    80
+  );
+
+  if (tipeAkun === 'thrift_store' && cleanStoreName.length < 2) {
+    throw new Error('Nama Thrift Store minimal 2 karakter.');
   }
 
   const nextRole = user.peran === 'admin' ? 'admin' : 'penjual';
@@ -253,6 +295,8 @@ export async function activateSellerMode(
       peran: nextRole,
       status_penjual: 'aktif',
       rekening_simulasi: cleanAccount,
+      tipe_akun: tipeAkun,
+      nama_toko: tipeAkun === 'thrift_store' ? cleanStoreName : '',
     });
 
     await setDoc(
@@ -269,12 +313,77 @@ export async function activateSellerMode(
     handleFirestoreError(error, OperationType.UPDATE, `${COLLECTIONS.USERS}/${user.id}`);
   }
 
-  return {
+  const updatedUser: UserDoc = {
     ...user,
     peran: nextRole,
     status_penjual: 'aktif',
     rekening_simulasi: cleanAccount,
+    tipe_akun: tipeAkun,
+    nama_toko: tipeAkun === 'thrift_store' ? cleanStoreName : '',
   };
+
+  try {
+    await syncStoreProfileFromUser(updatedUser, {
+      kota: options?.kota,
+      bio_singkat: options?.bioSingkat,
+    });
+  } catch {
+    // Abaikan jika gagal sinkronisasi profil publik sekunder
+  }
+
+  return updatedUser;
+}
+
+/**
+ * Memperbarui nama tampilan, tipe akun (Pengguna Pribadi / Thrift Store), nama toko,
+ * kota, dan bio singkat baik di dokumen pribadi maupun profil toko publik.
+ */
+export async function updateUserStoreProfile(
+  user: UserDoc,
+  params: {
+    nama: string;
+    tipeAkun: TipeAkun;
+    namaToko?: string;
+    kota?: string;
+    bioSingkat?: string;
+  }
+): Promise<UserDoc> {
+  const cleanName = sanitizeText(params.nama, 100);
+  const tipeAkun: TipeAkun =
+    params.tipeAkun === 'thrift_store' ? 'thrift_store' : 'personal';
+  const cleanStoreName = sanitizeText(params.namaToko || '', 80);
+
+  if (cleanName.length < 2) {
+    throw new Error('Nama lengkap minimal 2 karakter.');
+  }
+  if (tipeAkun === 'thrift_store' && cleanStoreName.length < 2) {
+    throw new Error('Nama Thrift Store minimal 2 karakter.');
+  }
+
+  const userRef = doc(db, COLLECTIONS.USERS, user.id);
+  try {
+    await updateDoc(userRef, {
+      nama: cleanName,
+      tipe_akun: tipeAkun,
+      nama_toko: tipeAkun === 'thrift_store' ? cleanStoreName : '',
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `${COLLECTIONS.USERS}/${user.id}`);
+  }
+
+  const updatedUser: UserDoc = {
+    ...user,
+    nama: cleanName,
+    tipe_akun: tipeAkun,
+    nama_toko: tipeAkun === 'thrift_store' ? cleanStoreName : '',
+  };
+
+  await syncStoreProfileFromUser(updatedUser, {
+    kota: params.kota ?? '',
+    bio_singkat: params.bioSingkat ?? '',
+  });
+
+  return updatedUser;
 }
 
 /**

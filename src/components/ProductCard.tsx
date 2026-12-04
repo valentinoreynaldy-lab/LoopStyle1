@@ -1,11 +1,13 @@
 import React from 'react';
-import { Trash2 } from 'lucide-react';
+import { Star, Store, Trash2, User } from 'lucide-react';
 import { formatRupiah } from '../services/catalogService';
+import { SellerCardMeta } from '../services/storeProfileService';
 import { ProductWithMeasurement } from '../types/database';
 import { ProductVisual } from './ProductVisual';
 
 interface ProductCardProps {
   product: ProductWithMeasurement;
+  sellerMeta?: SellerCardMeta;
   onSelect: (product: ProductWithMeasurement) => void;
   isAdmin?: boolean;
   inTransaction?: boolean;
@@ -14,10 +16,12 @@ interface ProductCardProps {
 
 /**
  * Kartu produk ringkas untuk grid responsif (2 kolom HP, 3 kolom tablet, 4 kolom desktop).
- * Seluruh kartu dapat diklik langsung untuk membuka detail produk.
+ * Menampilkan foto 1:1, judul maks 2 baris, harga burgundy, kondisi·kategori,
+ * serta nama toko/user + bintang ringkas penjual.
  */
 export const ProductCard: React.FC<ProductCardProps> = ({
   product,
+  sellerMeta,
   onSelect,
   isAdmin = false,
   inTransaction = false,
@@ -59,19 +63,44 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           )}
         </div>
 
-        {/* Konten Ringkas: Judul (maks 2 baris), Harga Burgundy, Kondisi · Kategori */}
+        {/* Konten Ringkas: Judul (maks 2 baris), Harga Burgundy, Kondisi · Kategori, Toko · Bintang */}
         <div className="p-2.5 sm:p-4 flex flex-col justify-between flex-1 gap-1.5 min-w-0">
           <h3 className="font-display text-sm sm:text-base text-[#2C2623] leading-snug line-clamp-2 min-h-[2.4rem] sm:min-h-[2.75rem] group-hover:text-[#8B1E24] transition-colors">
             {product.judul}
           </h3>
 
-          <div className="space-y-0.5 pt-0.5 min-w-0">
+          <div className="space-y-1 pt-0.5 min-w-0">
             <p className="text-sm sm:text-base font-bold text-[#8B1E24] tabular-nums truncate">
               {formatRupiah(product.harga)}
             </p>
             <p className="text-[11px] sm:text-xs text-[#615751] truncate">
               Kondisi {product.kondisi}/10 · {product.kategori}
             </p>
+            {sellerMeta && (
+              <p className="text-[11px] text-[#615751] flex items-center gap-1 min-w-0">
+                {sellerMeta.count > 0 ? (
+                  <>
+                    <Star className="w-3 h-3 text-[#8B1E24] fill-[#8B1E24] shrink-0" />
+                    <span className="font-semibold text-[#2C2623] tabular-nums shrink-0">
+                      {sellerMeta.average.toFixed(1)}
+                    </span>
+                    <span aria-hidden="true" className="shrink-0">
+                      ·
+                    </span>
+                    <span className="truncate">{sellerMeta.displayName}</span>
+                  </>
+                ) : (
+                  <>
+                    {sellerMeta.tipeAkun === 'thrift_store' ? (
+                      <Store className="w-3 h-3 text-[#8B1E24] shrink-0" />
+                    ) : (
+                      <User className="w-3 h-3 text-[#615751] shrink-0" />
+                    )}
+                    <span className="truncate">{sellerMeta.displayName}</span>
+                  </>
+                )}
+              </p>
+            )}
           </div>
         </div>
       </button>

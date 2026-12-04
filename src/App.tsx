@@ -222,6 +222,7 @@ function AppShell() {
     if (selectedProduct) {
       return (
         <ProductDetailPage
+          key={selectedProduct.id}
           product={selectedProduct}
           initialFeedback={detailFeedback}
           initialError={detailError}
@@ -230,6 +231,7 @@ function AppShell() {
             setDetailFeedback(null);
             setDetailError(null);
           }}
+          onSelectProduct={handleOpenProduct}
           onRequireAuth={(intent) =>
             handleRequireAuthFromProduct(selectedProduct, intent)
           }

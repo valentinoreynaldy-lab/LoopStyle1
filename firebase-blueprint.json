@@ -38,9 +38,55 @@
           "type": "string",
           "description": "Nomor rekening bank simulasi untuk pencairan dana penjual",
           "maxLength": 80
+        },
+        "tipe_akun": {
+          "type": "string",
+          "enum": ["personal", "thrift_store"],
+          "description": "Jenis akun: pengguna pribadi atau thrift store"
+        },
+        "nama_toko": {
+          "type": "string",
+          "description": "Nama toko jika memilih akun thrift store",
+          "maxLength": 80
         }
       },
       "required": ["id", "nama", "email", "peran", "status_penjual", "rekening_simulasi"]
+    },
+    "StoreProfile": {
+      "title": "StoreProfile",
+      "description": "Profil publik non-PII untuk menampilkan nama toko/penjual dan tipe akun di katalog.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "ID pengguna/penjual",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nama_tampilan": {
+          "type": "string",
+          "description": "Nama toko atau nama tampilan penjual",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "tipe_akun": {
+          "type": "string",
+          "enum": ["personal", "thrift_store"],
+          "description": "Penjual pribadi atau toko thrift"
+        },
+        "kota": {
+          "type": "string",
+          "description": "Kota asal pengiriman toko (opsional)",
+          "maxLength": 60
+        },
+        "bio_singkat": {
+          "type": "string",
+          "description": "Deskripsi singkat toko atau lemari pribadi",
+          "maxLength": 200
+        }
+      },
+      "required": ["id", "nama_tampilan", "tipe_akun"]
     },
     "Product": {
       "title": "Product",
@@ -508,6 +554,10 @@
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/User" },
       "description": "Profil akun pengguna (pembeli, penjual, admin)."
+    },
+    "/store_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/StoreProfile" },
+      "description": "Profil publik non-PII untuk nama tampilan toko/penjual."
     },
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },

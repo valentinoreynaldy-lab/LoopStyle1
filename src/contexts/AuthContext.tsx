@@ -9,6 +9,7 @@ import { onAuthStateChanged } from 'firebase/auth';
 import { doc, setDoc } from 'firebase/firestore';
 import { fetchUserProfile } from '../services/authService';
 import { auth, db } from '../services/firebase';
+import { syncStoreProfileFromUser } from '../services/storeProfileService';
 import { COLLECTIONS, UserDoc } from '../types/database';
 
 interface AuthContextValue {
@@ -45,9 +46,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           peran: 'pembeli',
           status_penjual: 'nonaktif',
           rekening_simulasi: '',
+          tipe_akun: 'personal',
+          nama_toko: '',
         };
         await setDoc(doc(db, COLLECTIONS.USERS, uid), fallbackUser);
         profile = fallbackUser;
+      }
+      if (profile) {
+        syncStoreProfileFromUser(profile).catch(() => {});
       }
       setUser(profile);
     } catch {

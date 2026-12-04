@@ -55,13 +55,25 @@ service cloud.firestore {
     // --- Validation Blueprints ---
     function isValidUser(data) {
       return data.keys().hasAll(['id', 'nama', 'email', 'peran', 'status_penjual', 'rekening_simulasi']) &&
-        data.keys().hasOnly(['id', 'nama', 'email', 'peran', 'status_penjual', 'rekening_simulasi']) &&
+        data.keys().hasOnly(['id', 'nama', 'email', 'peran', 'status_penjual', 'rekening_simulasi', 'tipe_akun', 'nama_toko']) &&
         isValidId(data.id) &&
         data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 100 &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 150 &&
         data.peran in ['pembeli', 'penjual', 'admin'] &&
         data.status_penjual in ['nonaktif', 'menunggu_verifikasi', 'aktif'] &&
-        data.rekening_simulasi is string && data.rekening_simulasi.size() <= 80;
+        data.rekening_simulasi is string && data.rekening_simulasi.size() <= 80 &&
+        (!('tipe_akun' in data) || data.tipe_akun in ['personal', 'thrift_store']) &&
+        (!('nama_toko' in data) || (data.nama_toko is string && data.nama_toko.size() <= 80));
+    }
+
+    function isValidStoreProfile(data) {
+      return data.keys().hasAll(['id', 'nama_tampilan', 'tipe_akun']) &&
+        data.keys().hasOnly(['id', 'nama_tampilan', 'tipe_akun', 'kota', 'bio_singkat']) &&
+        isValidId(data.id) &&
+        data.nama_tampilan is string && data.nama_tampilan.size() >= 2 && data.nama_tampilan.size() <= 100 &&
+        data.tipe_akun in ['personal', 'thrift_store'] &&
+        (!('kota' in data) || (data.kota is string && data.kota.size() <= 60)) &&
+        (!('bio_singkat' in data) || (data.bio_singkat is string && data.bio_singkat.size() <= 200));
     }
 
     function isValidProduct(data) {
@@ -253,23 +265,42 @@ service cloud.firestore {
             (
               incoming().peran == existing().peran &&
               incoming().status_penjual == existing().status_penjual &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'rekening_simulasi'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['nama', 'rekening_simulasi', 'tipe_akun', 'nama_toko'])
             ) ||
             (
               existing().peran == 'pembeli' &&
               incoming().peran == 'penjual' &&
               incoming().status_penjual == 'aktif' &&
               incoming().rekening_simulasi.size() >= 5 &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['peran', 'status_penjual', 'rekening_simulasi'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['peran', 'status_penjual', 'rekening_simulasi', 'tipe_akun', 'nama_toko'])
             ) ||
             (
               existing().peran == 'admin' &&
               incoming().peran == 'admin' &&
               incoming().status_penjual == 'aktif' &&
               incoming().rekening_simulasi.size() >= 5 &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status_penjual', 'rekening_simulasi'])
+              incoming().diff(existing()).affectedKeys().hasOnly(['status_penjual', 'rekening_simulasi', 'tipe_akun', 'nama_toko'])
             )
           )
+        )
+      );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 1b. store_profiles (profil publik non-PII untuk nama toko/penjual dan tipe akun)
+    match /store_profiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+      allow create: if isValidId(userId) && isSignedIn() && isValidStoreProfile(incoming()) && (
+        isAdmin() ||
+        (isOwner(userId) && incoming().id == userId)
+      );
+      allow update: if isValidId(userId) && isSignedIn() && isValidStoreProfile(incoming()) && (
+        isAdmin() ||
+        (
+          isOwner(userId) &&
+          incoming().id == existing().id &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['nama_tampilan', 'tipe_akun', 'kota', 'bio_singkat'])
         )
       );
       allow delete: if isValidId(userId) && isAdmin();

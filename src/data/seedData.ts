@@ -1,4 +1,9 @@
-import { ProductDoc, ProductMeasurementDoc, UserDoc } from '../types/database';
+import {
+  ProductDoc,
+  ProductMeasurementDoc,
+  StoreProfileDoc,
+  UserDoc,
+} from '../types/database';
 
 // 3 Akun Contoh (1 pembeli, 1 penjual, 1 admin)
 export const SEED_USERS: UserDoc[] = [
@@ -9,14 +14,18 @@ export const SEED_USERS: UserDoc[] = [
     peran: 'pembeli',
     status_penjual: 'nonaktif',
     rekening_simulasi: 'BCA-SIM-88011234',
+    tipe_akun: 'personal',
+    nama_toko: '',
   },
   {
     id: 'user_penjual_01',
-    nama: 'Raka Pratama (Lemari Vintage)',
+    nama: 'Raka Pratama',
     email: 'raka.penjual@contoh.loopstyle.id',
     peran: 'penjual',
     status_penjual: 'aktif',
     rekening_simulasi: 'MANDIRI-SIM-99024567',
+    tipe_akun: 'thrift_store',
+    nama_toko: 'Lemari Vintage Raka',
   },
   {
     id: 'user_admin_01',
@@ -25,6 +34,30 @@ export const SEED_USERS: UserDoc[] = [
     peran: 'admin',
     status_penjual: 'nonaktif',
     rekening_simulasi: 'ESCROW-PLAT-000001',
+    tipe_akun: 'thrift_store',
+    nama_toko: 'Kurator loopstyle',
+  },
+];
+
+export const SEED_STORE_PROFILES: StoreProfileDoc[] = [
+  {
+    id: 'user_pembeli_01',
+    nama_tampilan: 'Nadia Kusuma',
+    tipe_akun: 'personal',
+  },
+  {
+    id: 'user_penjual_01',
+    nama_tampilan: 'Lemari Vintage Raka',
+    tipe_akun: 'thrift_store',
+    kota: 'Bandung',
+    bio_singkat: 'Kurasi outerwear, denim selvedge, dan koleksi vintage tahun 90-an.',
+  },
+  {
+    id: 'user_admin_01',
+    nama_tampilan: 'Kurator loopstyle',
+    tipe_akun: 'thrift_store',
+    kota: 'Jakarta',
+    bio_singkat: 'Koleksi kurasi resmi dan verifikasi kualitas loopstyle.',
   },
 ];
 

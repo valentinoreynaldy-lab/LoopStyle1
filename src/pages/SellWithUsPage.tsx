@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Pencil, Trash2 } from 'lucide-react';
+import { Award, CheckCircle2, Pencil, Star, Store, Trash2, User } from 'lucide-react';
 import { ProductUploadForm } from '../components/ProductUploadForm';
 import { ProductVisual } from '../components/ProductVisual';
 import { useAuth } from '../contexts/AuthContext';
@@ -10,7 +10,12 @@ import {
   fetchSellerProductsWithMeasurements,
   fetchSellerTransactionProductIds,
 } from '../services/productService';
-import { ProductWithMeasurement } from '../types/database';
+import {
+  fetchSellerFullProfile,
+  resolveStoreDisplayName,
+  SellerFullProfile,
+} from '../services/storeProfileService';
+import { ProductWithMeasurement, TipeAkun } from '../types/database';
 
 interface SellWithUsPageProps {
   onNavigateAccount: () => void;
@@ -34,9 +39,20 @@ export const SellWithUsPage: React.FC<SellWithUsPageProps> = ({
   const { user, authLoading, setUserProfile } = useAuth();
   const [bankName, setBankName] = useState('BCA');
   const [accountNumber, setAccountNumber] = useState('');
+  const [sellerType, setSellerType] = useState<TipeAkun>('personal');
+  const [storeName, setStoreName] = useState('');
+  const [storeCity, setStoreCity] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [sellerSummary, setSellerSummary] = useState<SellerFullProfile | null>(null);
+
+  useEffect(() => {
+    if (user) {
+      setSellerType(user.tipe_akun || 'personal');
+      setStoreName(user.nama_toko || '');
+    }
+  }, [user]);
 
   const [sellerTab, setSellerTab] = useState<SellerTab>('produk_saya');
   const [myProducts, setMyProducts] = useState<ProductWithMeasurement[]>([]);
@@ -59,16 +75,19 @@ export const SellWithUsPage: React.FC<SellWithUsPageProps> = ({
     if (!user || !isSellerActive) {
       setMyProducts([]);
       setTxLockedIds(new Set());
+      setSellerSummary(null);
       return;
     }
     setLoadingProducts(true);
     try {
-      const [items, lockedSet] = await Promise.all([
+      const [items, lockedSet, fullProfile] = await Promise.all([
         fetchSellerProductsWithMeasurements(user.id),
         fetchSellerTransactionProductIds(user.id),
+        fetchSellerFullProfile(user.id),
       ]);
       setMyProducts(items);
       setTxLockedIds(lockedSet);
+      setSellerSummary(fullProfile);
     } catch {
       // Error dicatat di handleFirestoreError
     } finally {
@@ -121,7 +140,11 @@ export const SellWithUsPage: React.FC<SellWithUsPageProps> = ({
     const formattedAccount = `${bankName}-SIM-${cleanDigits}`;
     setSubmitting(true);
     try {
-      const updatedUser = await activateSellerMode(user, formattedAccount);
+      const updatedUser = await activateSellerMode(user, formattedAccount, {
+        tipeAkun: sellerType,
+        namaToko: storeName,
+        kota: storeCity,
+      });
       setUserProfile(updatedUser);
       setSuccessMsg(
         'Mode penjual berhasil diaktifkan! Akun Anda kini dapat berperan sebagai pembeli sekaligus penjual.'
@@ -201,6 +224,90 @@ export const SellWithUsPage: React.FC<SellWithUsPageProps> = ({
               </div>
             )}
 
+            <div className="space-y-3">
+              <span className="block text-xs font-medium text-[#2C2623]">
+                Identitas Penjual yang Ditampilkan ke Pembeli
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSellerType('personal')}
+                  className={`min-h-[44px] p-3 text-left border transition-colors cursor-pointer space-y-1 ${
+                    sellerType === 'personal'
+                      ? 'border-[#8B1E24] bg-[#F5F0E6]'
+                      : 'border-[#E2D8C8] bg-transparent'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-[#2C2623]">
+                    <User className="w-3.5 h-3.5 text-[#8B1E24]" />
+                    <span>Penjual Pribadi</span>
+                  </span>
+                  <span className="block text-[11px] text-[#615751]">
+                    Menampilkan nama pribadi Anda ({user.nama})
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSellerType('thrift_store')}
+                  className={`min-h-[44px] p-3 text-left border transition-colors cursor-pointer space-y-1 ${
+                    sellerType === 'thrift_store'
+                      ? 'border-[#8B1E24] bg-[#F5F0E6]'
+                      : 'border-[#E2D8C8] bg-transparent'
+                  }`}
+                >
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-[#2C2623]">
+                    <Store className="w-3.5 h-3.5 text-[#8B1E24]" />
+                    <span>Thrift Store / Toko</span>
+                  </span>
+                  <span className="block text-[11px] text-[#615751]">
+                    Menampilkan nama toko thrift Anda di katalog
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              {sellerType === 'thrift_store' && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="sell-store-name"
+                    className="block text-xs font-medium text-[#2C2623]"
+                  >
+                    Nama Thrift Store
+                  </label>
+                  <input
+                    id="sell-store-name"
+                    type="text"
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    value={storeName}
+                    onChange={(e) => setStoreName(e.target.value)}
+                    placeholder="Contoh: Lemari Vintage Bandung"
+                    className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="sell-kota"
+                  className="block text-xs font-medium text-[#2C2623]"
+                >
+                  Kota Asal Pengiriman (Opsional)
+                </label>
+                <input
+                  id="sell-kota"
+                  type="text"
+                  maxLength={60}
+                  value={storeCity}
+                  onChange={(e) => setStoreCity(e.target.value)}
+                  placeholder="Contoh: Jakarta Selatan"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                />
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div className="space-y-1.5">
                 <label
@@ -213,7 +320,7 @@ export const SellWithUsPage: React.FC<SellWithUsPageProps> = ({
                   id="sell-bank"
                   value={bankName}
                   onChange={(e) => setBankName(e.target.value)}
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
                 >
                   {SIMULATED_BANKS.map((bank) => (
                     <option key={bank} value={bank}>
@@ -239,7 +346,7 @@ export const SellWithUsPage: React.FC<SellWithUsPageProps> = ({
                   value={accountNumber}
                   onChange={(e) => setAccountNumber(e.target.value)}
                   placeholder="Contoh: 1234567890"
-                  className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
                 />
               </div>
             </div>
@@ -251,7 +358,7 @@ export const SellWithUsPage: React.FC<SellWithUsPageProps> = ({
             <button
               type="submit"
               disabled={submitting}
-              className="px-6 py-3 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
+              className="min-h-[44px] px-6 py-3 text-sm font-medium bg-[#8B1E24] text-[#F5F0E6] hover:bg-[#70161B] disabled:opacity-60 transition-colors cursor-pointer"
             >
               {submitting ? 'Mengaktifkan...' : 'Aktifkan Mode Penjual'}
             </button>
@@ -263,13 +370,34 @@ export const SellWithUsPage: React.FC<SellWithUsPageProps> = ({
           <div className="border-t border-[#E2D8C8] pt-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="w-5 h-5 text-[#8B1E24] shrink-0 mt-0.5" />
-              <div className="text-sm space-y-0.5">
+              <div className="text-sm space-y-1.5">
                 <p className="font-medium text-[#2C2623]">
-                  {successMsg || `Mode Penjual Aktif · ${user.nama}`}
+                  {successMsg ||
+                    `Mode Penjual Aktif · ${resolveStoreDisplayName(user)}`}
                 </p>
-                <p className="text-[#615751] tabular-nums">
-                  Rekening Simulasi: {user.rekening_simulasi || '-'}
+                <p className="text-xs text-[#615751] tabular-nums">
+                  Tipe:{' '}
+                  {user.tipe_akun === 'thrift_store'
+                    ? 'Thrift Store / Toko'
+                    : 'Penjual Pribadi'}{' '}
+                  · Rekening Simulasi: {user.rekening_simulasi || '-'}
                 </p>
+                {sellerSummary && (
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-[#8B1E24] text-[#F5F0E6] font-medium">
+                      <Award className="w-3.5 h-3.5 shrink-0" />
+                      <span>{sellerSummary.accreditation.label}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-[#2C2623]">
+                      <Star className="w-3.5 h-3.5 text-[#8B1E24] fill-[#8B1E24] shrink-0" />
+                      <span className="tabular-nums">
+                        {sellerSummary.count > 0
+                          ? `${sellerSummary.average} / 5 (${sellerSummary.count} ulasan)`
+                          : 'Belum ada ulasan pembeli'}
+                      </span>
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -277,14 +405,14 @@ export const SellWithUsPage: React.FC<SellWithUsPageProps> = ({
               <button
                 type="button"
                 onClick={onNavigateHome}
-                className="px-4 py-2 text-xs font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] px-4 py-2 text-xs font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Beranda
               </button>
               <button
                 type="button"
                 onClick={onNavigateAccount}
-                className="px-4 py-2 text-xs font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[44px] px-4 py-2 text-xs font-medium border border-[#E2D8C8] text-[#2C2623] hover:border-[#2C2623] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Akun Saya
               </button>
