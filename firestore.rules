@@ -544,7 +544,7 @@ service cloud.firestore {
           exists(/databases/$(database)/documents/products/$(incoming().id_produk)) &&
           get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.id_penjual == incoming().id_penjual &&
           get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.harga == incoming().harga &&
-          incoming().komisi == math.round(get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.harga * 0.1) &&
+          incoming().komisi == math.round(get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.harga * 0.16) &&
           (
             get(/databases/$(database)/documents/products/$(incoming().id_produk)).data.status_produk == 'aktif' ||
             (

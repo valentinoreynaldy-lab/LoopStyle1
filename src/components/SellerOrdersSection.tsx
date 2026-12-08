@@ -867,7 +867,12 @@ export const SellerOrdersSection: React.FC<SellerOrdersSectionProps> = ({
                         <p>Harga Barang: {formatRupiah(order.harga)}</p>
                         <p>Ongkir Diterima: {formatRupiah(order.ongkir)}</p>
                         <p>
-                          Komisi Platform (10%): -{formatRupiah(item.komisiHitung)}
+                          {order.harga > 0 &&
+                          item.komisiHitung === Math.round(order.harga * 0.1) &&
+                          item.komisiHitung !== Math.round(order.harga * 0.16)
+                            ? 'Komisi Platform (10% · pesanan lama)'
+                            : 'Komisi Platform (16% · di luar ongkir)'}
+                          : -{formatRupiah(item.komisiHitung)}
                         </p>
                         <p className="font-semibold text-[#8B1E24]">
                           Bersih Diterima: {formatRupiah(item.netPenjual)}

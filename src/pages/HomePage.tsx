@@ -231,6 +231,63 @@ export const HomePage: React.FC<HomePageProps> = ({
         </div>
       </section>
 
+      {/* Bagian 1.5: Ringkasan Alur Sistem loopstyle untuk Pengunjung */}
+      <section className="border-b border-[#E2D8C8] bg-[#FAF6EE]">
+        <div className="max-w-[1200px] mx-auto px-3 sm:px-6 py-8 sm:py-10 space-y-6">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+            <div className="space-y-1">
+              <p className="text-xs tracking-wider uppercase text-[#615751]">
+                Cara Kerja loopstyle
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl text-[#2C2623]">
+                Belanja &amp; Jual Preloved Tanpa Tebak-Tebakan
+              </h2>
+            </div>
+            <p className="text-xs text-[#615751]">
+              Alur terlindungi dari kurasi hingga pencairan dana.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+            <div className="border-t border-[#E2D8C8] pt-3 space-y-1.5">
+              <p className="text-xs font-semibold text-[#8B1E24] tabular-nums">
+                01. Kurasi &amp; Ukuran Nyata
+              </p>
+              <p className="text-xs sm:text-sm text-[#615751] leading-relaxed">
+                Setiap item diperiksa kurator dan wajib menyertakan ukuran aktual dalam cm atau nomor sepatu EU.
+              </p>
+            </div>
+
+            <div className="border-t border-[#E2D8C8] pt-3 space-y-1.5">
+              <p className="text-xs font-semibold text-[#8B1E24] tabular-nums">
+                02. Kunci Stok &amp; Escrow
+              </p>
+              <p className="text-xs sm:text-sm text-[#615751] leading-relaxed">
+                Item tunggal dikunci 15 menit saat checkout agar tidak dibeli ganda; dana ditahan aman di escrow.
+              </p>
+            </div>
+
+            <div className="border-t border-[#E2D8C8] pt-3 space-y-1.5">
+              <p className="text-xs font-semibold text-[#8B1E24] tabular-nums">
+                03. Bukti Kirim &amp; Cek 2 Hari
+              </p>
+              <p className="text-xs sm:text-sm text-[#615751] leading-relaxed">
+                Penjual wajib unggah foto kondisi sebelum kirim; pembeli punya 48 jam cek barang saat tiba.
+              </p>
+            </div>
+
+            <div className="border-t border-[#E2D8C8] pt-3 space-y-1.5">
+              <p className="text-xs font-semibold text-[#8B1E24] tabular-nums">
+                04. Cair Otomatis &amp; Komisi 16%
+              </p>
+              <p className="text-xs sm:text-sm text-[#615751] leading-relaxed">
+                Jika 2 hari tanpa keluhan, dana cair otomatis ke penjual (komisi 16% dari harga barang, di luar ongkir).
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
       {/* Bagian 2: Daftar Produk dari Database Firestore */}
       <section
         ref={catalogRef}

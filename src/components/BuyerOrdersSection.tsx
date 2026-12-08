@@ -1112,7 +1112,7 @@ export const BuyerOrdersSection: React.FC<BuyerOrdersSectionProps> = ({
               <span className="font-semibold text-[#8B1E24] tabular-nums">
                 {formatRupiah(confirmTarget.totalTagihan)}
               </span>{' '}
-              akan dicairkan otomatis ke penjual (dipotong komisi 10%).
+              akan dicairkan otomatis ke penjual (dipotong komisi 16% dari harga barang, belum termasuk ongkir).
             </p>
 
             <div className="flex items-center justify-end gap-3 border-t border-[#E2D8C8] pt-3">

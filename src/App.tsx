@@ -22,6 +22,7 @@ import {
   reserveProductInCart,
 } from './services/cartCheckoutService';
 import { testFirestoreConnection } from './services/firebase';
+import { fetchPendingAttentionCountForUser } from './services/orderLifecycleService';
 import { ProductWithMeasurement, UserDoc } from './types/database';
 
 type PendingAuthIntent =
@@ -50,6 +51,7 @@ function AppShell() {
   const [pendingIntent, setPendingIntent] = useState<PendingAuthIntent>(null);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
+  const [accountAlertCount, setAccountAlertCount] = useState(0);
 
   const syncCartCount = useCallback(async () => {
     if (!user) {
@@ -64,9 +66,26 @@ function AppShell() {
     }
   }, [user]);
 
+  const syncAccountAlerts = useCallback(async () => {
+    if (!user) {
+      setAccountAlertCount(0);
+      return;
+    }
+    try {
+      const count = await fetchPendingAttentionCountForUser(user);
+      setAccountAlertCount(count);
+    } catch {
+      // Abaikan jika gagal sinkronisasi penanda akun
+    }
+  }, [user]);
+
+  const syncTopNavCounts = useCallback(async () => {
+    await Promise.all([syncCartCount(), syncAccountAlerts()]);
+  }, [syncCartCount, syncAccountAlerts]);
+
   useEffect(() => {
-    syncCartCount();
-  }, [syncCartCount]);
+    syncTopNavCounts();
+  }, [syncTopNavCounts]);
 
   useEffect(() => {
     if (!authLoading && user?.peran !== 'admin') {
@@ -84,6 +103,7 @@ function AppShell() {
     setDirectCheckoutProduct(null);
     setPendingIntent(null);
     setAuthNotice(null);
+    void syncTopNavCounts();
   };
 
   const handleOpenProduct = (product: ProductWithMeasurement) => {
@@ -245,7 +265,7 @@ function AppShell() {
     }
 
     if (showAdminCuration && !authLoading && user?.peran === 'admin') {
-      return <AdminCurationPage onProductMutated={syncCartCount} />;
+      return <AdminCurationPage onProductMutated={syncTopNavCounts} />;
     }
 
     if (checkoutItems) {
@@ -264,7 +284,7 @@ function AppShell() {
               setDetailError(null);
             }
           }}
-          onCartUpdated={syncCartCount}
+          onCartUpdated={syncTopNavCounts}
           onNavigateAccount={() => handleSelectTab('akun')}
         />
       );
@@ -321,7 +341,7 @@ function AppShell() {
         onAuthSuccess={handleAuthSuccess}
         onNavigateSell={() => handleSelectTab('sell')}
         onNavigateAdminCuration={handleOpenAdminCuration}
-        onProductMutated={syncCartCount}
+        onProductMutated={syncTopNavCounts}
       />
     );
   };
@@ -332,6 +352,7 @@ function AppShell() {
         activeTab={activeTab}
         onSelectTab={handleSelectTab}
         cartCount={cartCount}
+        accountAlertCount={accountAlertCount}
       />
 
       {/* Bilah pintasan Admin (hanya muncul setelah peran admin selesai dimuat dari Firestore) */}

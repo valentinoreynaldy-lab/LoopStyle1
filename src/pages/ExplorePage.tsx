@@ -32,6 +32,12 @@ interface ExplorePageProps {
 type PriceRangeFilter = 'semua' | 'under_200' | '200_500' | 'above_500';
 type SizeFilter = 'semua' | 'sm' | 'l' | 'xl';
 type ConditionFilter = 'semua' | '8plus' | '9plus';
+type SortOption = 'terbaru' | 'termurah' | 'termahal' | 'kondisi_terbaik';
+
+function extractProductOrderScore(id: string): number {
+  const match = id.match(/(\d+)/);
+  return match ? Number(match[1]) : 0;
+}
 
 /**
  * Halaman Jelajah (Koleksi): menampilkan produk berstatus 'aktif'
@@ -62,6 +68,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
   const [sizeFilter, setSizeFilter] = useState<SizeFilter>('semua');
   const [conditionFilter, setConditionFilter] =
     useState<ConditionFilter>('semua');
+  const [sortBy, setSortBy] = useState<SortOption>('terbaru');
 
   const sizeFilterMode = useMemo(() => {
     if (categoryFilter === 'Bawahan') return 'bottom' as const;
@@ -209,6 +216,13 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
       }
 
       return true;
+    }).sort((a, b) => {
+      if (sortBy === 'termurah') return a.harga - b.harga;
+      if (sortBy === 'termahal') return b.harga - a.harga;
+      if (sortBy === 'kondisi_terbaik') {
+        return b.kondisi - a.kondisi || b.harga - a.harga;
+      }
+      return extractProductOrderScore(b.id) - extractProductOrderScore(a.id);
     });
   }, [
     products,
@@ -218,6 +232,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     sizeFilter,
     sizeFilterMode,
     conditionFilter,
+    sortBy,
   ]);
 
   const resetFilters = () => {
@@ -226,6 +241,7 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
     setPriceFilter('semua');
     setSizeFilter('semua');
     setConditionFilter('semua');
+    setSortBy('terbaru');
   };
 
   const exploreCategories = useMemo(
@@ -392,18 +408,41 @@ export const ExplorePage: React.FC<ExplorePageProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E2D8C8] text-xs text-[#615751]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#E2D8C8] text-xs text-[#615751]">
           <span className="inline-flex items-center gap-1.5">
             <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
             <span>Menampilkan {filteredProducts.length} hasil cocok</span>
           </span>
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="min-h-[44px] px-2 inline-flex items-center text-[#8B1E24] hover:underline font-medium cursor-pointer"
-          >
-            Atur Ulang Filter
-          </button>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="filter-urutkan"
+                className="font-medium text-[#2C2623] whitespace-nowrap"
+              >
+                Urutkan:
+              </label>
+              <select
+                id="filter-urutkan"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                className="min-h-[36px] px-2.5 py-1.5 text-xs bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] focus:outline-none focus:border-[#8B1E24]"
+              >
+                <option value="terbaru">Terbaru</option>
+                <option value="termurah">Harga Terendah</option>
+                <option value="termahal">Harga Tertinggi</option>
+                <option value="kondisi_terbaik">Kondisi Terbaik</option>
+              </select>
+            </div>
+
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="min-h-[44px] px-2 inline-flex items-center text-[#8B1E24] hover:underline font-medium cursor-pointer"
+            >
+              Atur Ulang Filter
+            </button>
+          </div>
         </div>
       </div>
 

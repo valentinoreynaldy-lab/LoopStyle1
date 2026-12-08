@@ -48,7 +48,7 @@ function formatWaktuPesanan(ms: number): string {
 
 /**
  * Panel "Semua Pesanan (Admin)":
- * menampilkan ringkasan jumlah per status, total dana escrow ditahan, total komisi 10%,
+ * menampilkan ringkasan jumlah per status, total dana escrow ditahan, total komisi 16%,
  * filter status, urutan terbaru, detail lengkap, moderasi sengketa, dan audit log aktivitas.
  */
 export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
@@ -123,7 +123,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
             Semua Pesanan (Admin)
           </h2>
           <p className="text-xs text-[#615751]">
-            Pantau seluruh transaksi, pendapatan komisi 10% loopstyle, dana escrow, sengketa dua sisi, dan log aktivitas.
+            Pantau seluruh transaksi, pendapatan komisi 16% loopstyle (di luar ongkir), dana escrow, sengketa dua sisi, dan log aktivitas.
           </p>
         </div>
 
@@ -173,7 +173,7 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
               </div>
               <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-4 space-y-1">
                 <p className="text-xs tracking-wider uppercase text-[#615751]">
-                  Total Komisi Platform (10% · Selesai)
+                  Total Komisi Platform (16% · Selesai)
                 </p>
                 <p className="text-2xl font-semibold text-[#2C2623] tabular-nums">
                   {formatRupiah(overview.totalPlatformCommissionEarned)}
@@ -455,7 +455,11 @@ export const AdminOrdersPanel: React.FC<AdminOrdersPanelProps> = ({
                             </div>
                             <div className="flex justify-between gap-4">
                               <span className="text-[#615751]">
-                                Komisi 10% (hitungan)
+                                {order.harga > 0 &&
+                                item.komisiHitung === Math.round(order.harga * 0.1) &&
+                                item.komisiHitung !== Math.round(order.harga * 0.16)
+                                  ? 'Komisi 10% (pesanan lama)'
+                                  : 'Komisi 16% (di luar ongkir)'}
                               </span>
                               <span className="text-[#2C2623] tabular-nums font-medium">
                                 {formatRupiah(item.komisiHitung)}

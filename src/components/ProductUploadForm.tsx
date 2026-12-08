@@ -14,6 +14,8 @@ import {
   MAX_PHOTO_COUNT,
   validateAndCompressImage,
 } from '../utils/sanitize';
+import { MARKETPLACE_CONFIG } from '../config/marketplaceConfig';
+import { formatRupiah } from '../services/catalogService';
 import { ProductVisual } from './ProductVisual';
 
 interface ProductUploadFormProps {
@@ -84,6 +86,20 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const measurementSpec = getMeasurementSpec(kategori);
+  const parsedHargaPreview = Number(harga);
+  const hasValidHargaPreview =
+    harga.trim() !== '' &&
+    Number.isFinite(parsedHargaPreview) &&
+    parsedHargaPreview > 0;
+  const estKomisi = hasValidHargaPreview
+    ? Math.round(parsedHargaPreview * MARKETPLACE_CONFIG.PERSENTASE_KOMISI)
+    : 0;
+  const estBersihPenjual = hasValidHargaPreview
+    ? Math.max(0, Math.round(parsedHargaPreview) - estKomisi)
+    : 0;
+  const komisiPersenLabel = Math.round(
+    MARKETPLACE_CONFIG.PERSENTASE_KOMISI * 100
+  );
 
   useEffect(() => {
     setErrorMsg(null);
@@ -404,6 +420,30 @@ export const ProductUploadForm: React.FC<ProductUploadFormProps> = ({
               onChange={(e) => setKondisi(e.target.value)}
               className="w-full px-3.5 py-2.5 text-sm bg-[#F5F0E6] border border-[#E2D8C8] text-[#2C2623] tabular-nums focus:outline-none focus:border-[#8B1E24]"
             />
+          </div>
+
+          <div className="col-span-2 border border-[#E2D8C8] bg-[#F5F0E6] px-3.5 py-2.5 text-xs text-[#615751]">
+            {hasValidHargaPreview ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  Komisi platform {komisiPersenLabel}% (di luar ongkir):{' '}
+                  <span className="font-medium text-[#2C2623] tabular-nums">
+                    -{formatRupiah(estKomisi)}
+                  </span>
+                </span>
+                <span>
+                  Estimasi bersih penjual:{' '}
+                  <span className="font-semibold text-[#8B1E24] tabular-nums">
+                    {formatRupiah(estBersihPenjual)}
+                  </span>
+                </span>
+              </div>
+            ) : (
+              <span>
+                Komisi platform {komisiPersenLabel}% dihitung dari harga barang
+                (belum termasuk ongkir).
+              </span>
+            )}
           </div>
         </div>
 

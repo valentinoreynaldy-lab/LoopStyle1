@@ -8,6 +8,7 @@ interface NavbarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   cartCount?: number;
+  accountAlertCount?: number;
 }
 
 const CENTER_LINKS: { id: NavTab; label: string }[] = [
@@ -24,11 +25,16 @@ export const Navbar: React.FC<NavbarProps> = ({
   activeTab,
   onSelectTab,
   cartCount = 0,
+  accountAlertCount = 0,
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user } = useAuth();
 
-  const accountLabel = user ? user.nama.split(' ')[0] : 'Akun';
+  const baseAccountLabel = user ? user.nama.split(' ')[0] : 'Akun';
+  const accountLabel =
+    user && accountAlertCount > 0
+      ? `${baseAccountLabel} (${accountAlertCount})`
+      : baseAccountLabel;
 
   const handleNavigate = (tab: NavTab) => {
     onSelectTab(tab);
@@ -121,7 +127,9 @@ export const Navbar: React.FC<NavbarProps> = ({
                     <span>
                       {item.id === 'keranjang' && cartCount > 0
                         ? `${item.label} (${cartCount})`
-                        : item.label}
+                        : item.id === 'akun' && user && accountAlertCount > 0
+                          ? `${item.label} (${accountAlertCount})`
+                          : item.label}
                     </span>
                     {isActive && (
                       <span className="text-xs text-[#8B1E24]">Aktif</span>

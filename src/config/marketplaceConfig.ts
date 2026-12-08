@@ -8,8 +8,8 @@ export const MARKETPLACE_CONFIG = {
   ONGKIR_PER_PENJUAL_RP: 15000,
   // Durasi reservasi stok barang tunggal di keranjang/checkout (menit)
   DURASI_RESERVASI_MENIT: 15,
-  // Persentase komisi platform dari harga barang (10%)
-  PERSENTASE_KOMISI: 0.1,
+  // Persentase komisi platform dari harga barang (16%, belum termasuk ongkir)
+  PERSENTASE_KOMISI: 0.16,
 } as const;
 
 export const PAYMENT_METHODS = [

@@ -185,7 +185,7 @@ export const SellWithUsPage: React.FC<SellWithUsPageProps> = ({
               : 'Mulai Jual Koleksi Preloved Anda'}
           </h1>
           <p className="text-sm sm:text-base text-[#615751] leading-relaxed">
-            Di loopstyle, satu akun dapat digunakan sebagai pembeli sekaligus penjual. Dana hasil penjualan ditahan aman di escrow sampai pembeli mengonfirmasi barang sesuai, atau otomatis dicairkan ke rekening Anda jika pembeli tidak mengajukan keluhan dalam 2 hari (48 jam) setelah barang sampai (dipotong komisi platform 10%).
+            Di loopstyle, satu akun dapat digunakan sebagai pembeli sekaligus penjual. Dana hasil penjualan ditahan aman di escrow sampai pembeli mengonfirmasi barang sesuai, atau otomatis dicairkan ke rekening Anda jika pembeli tidak mengajukan keluhan dalam 2 hari (48 jam) setelah barang sampai (dipotong komisi platform 16% dari harga barang, belum termasuk ongkir).
           </p>
         </div>
 

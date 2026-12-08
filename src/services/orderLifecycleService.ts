@@ -3,6 +3,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   query,
   runTransaction,
   serverTimestamp,
@@ -96,6 +97,79 @@ async function safeGetDoc<T>(
     return snap.data() as T;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Menghitung jumlah transaksi/antrean yang membutuhkan perhatian pengguna
+ * untuk ditampilkan sebagai penanda ringkas pada navigasi Akun.
+ */
+export async function fetchPendingAttentionCountForUser(
+  user: UserDoc
+): Promise<number> {
+  try {
+    if (user.peran === 'admin') {
+      const [curationSnap, disputeOrShipSnap] = await Promise.all([
+        getDocs(
+          query(
+            collection(db, COLLECTIONS.PRODUCTS),
+            where('status_produk', '==', 'menunggu_kurasi'),
+            limit(100)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, COLLECTIONS.ORDERS),
+            where('status_pesanan', 'in', ['dikirim', 'sengketa']),
+            limit(100)
+          )
+        ),
+      ]);
+      return curationSnap.size + disputeOrShipSnap.size;
+    }
+
+    const countedIds = new Set<string>();
+    const buyerSnap = await getDocs(
+      query(
+        collection(db, COLLECTIONS.ORDERS),
+        where('id_pembeli', '==', user.id),
+        limit(100)
+      )
+    );
+    buyerSnap.docs.forEach((d) => {
+      const ord = d.data() as OrderDoc;
+      if (
+        ord.status_pesanan === 'menunggu_bayar' ||
+        ord.status_pesanan === 'dikirim' ||
+        ord.status_pesanan === 'diterima' ||
+        ord.status_pesanan === 'sengketa'
+      ) {
+        countedIds.add(ord.id || d.id);
+      }
+    });
+
+    if (user.peran === 'penjual' || user.status_penjual === 'aktif') {
+      const sellerSnap = await getDocs(
+        query(
+          collection(db, COLLECTIONS.ORDERS),
+          where('id_penjual', '==', user.id),
+          limit(100)
+        )
+      );
+      sellerSnap.docs.forEach((d) => {
+        const ord = d.data() as OrderDoc;
+        if (
+          ord.status_pesanan === 'dibayar' ||
+          ord.status_pesanan === 'sengketa'
+        ) {
+          countedIds.add(ord.id || d.id);
+        }
+      });
+    }
+
+    return countedIds.size;
+  } catch {
+    return 0;
   }
 }
 
@@ -473,7 +547,7 @@ export async function shipOrderBySeller(params: {
  * - Mengubah status pesanan `dikirim`/`diterima` -> `selesai`
  * - Mencairkan dana di `escrow/{orderId}` (`ditahan` -> `dicairkan`)
  * - Memperbarui `shipments/{orderId}` (`status_kirim` -> `diterima`) bila ada
- * - Mencatat komisi 10% dan nilai bersih penjual ke `activity_logs`
+ * - Mencatat komisi 16% (dari harga barang) dan nilai bersih penjual ke `activity_logs`
  */
 export async function confirmOrderReceivedByBuyer(params: {
   buyerUid: string;
@@ -547,7 +621,7 @@ export async function confirmOrderReceivedByBuyer(params: {
       tx.set(logRef, {
         siapa: buyerUid,
         aksi: sanitizeText(
-          `Pesanan selesai · Escrow dicairkan (Bersih penjual: ${formatRupiah(netPenjual)}, Komisi 10%: ${formatRupiah(komisi)})`,
+          `Pesanan selesai · Escrow dicairkan (Bersih penjual: ${formatRupiah(netPenjual)}, Komisi 16%: ${formatRupiah(komisi)})`,
           200
         ),
         id_order: orderId,

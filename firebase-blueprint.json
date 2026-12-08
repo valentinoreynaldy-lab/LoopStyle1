@@ -240,7 +240,7 @@
     },
     "Order": {
       "title": "Order",
-      "description": "Transaksi pesanan preloved dengan sistem escrow dan komisi 10%.",
+      "description": "Transaksi pesanan preloved dengan sistem escrow dan komisi 16% (belum termasuk ongkir).",
       "type": "object",
       "properties": {
         "id": {
