@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Menu, X } from 'lucide-react';
+import { Coins, Menu, X } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 
 export type NavTab = 'beranda' | 'koleksi' | 'sell' | 'keranjang' | 'akun';
@@ -9,6 +9,7 @@ interface NavbarProps {
   onSelectTab: (tab: NavTab) => void;
   cartCount?: number;
   accountAlertCount?: number;
+  coinBalance?: number;
 }
 
 const CENTER_LINKS: { id: NavTab; label: string }[] = [
@@ -26,6 +27,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectTab,
   cartCount = 0,
   accountAlertCount = 0,
+  coinBalance = 0,
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user } = useAuth();
@@ -43,7 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <header className="sticky top-0 z-40 bg-[#F5F0E6]/95 backdrop-blur-sm border-b border-[#E2D8C8]">
-      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-[1200px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 sm:gap-8">
         {/* Zona 1: Wordmark huruf kecil loopstyle */}
         <button
           type="button"
@@ -79,8 +81,21 @@ export const Navbar: React.FC<NavbarProps> = ({
           })}
         </nav>
 
-        {/* Zona 3: Aksi utama Akun (desktop) + tombol menu (mobile) */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zona 3: Saldo Koin + Aksi utama Akun (desktop) + tombol menu (mobile) */}
+        <div className="flex items-center gap-2.5 sm:gap-3 shrink-0">
+          {user && (
+            <button
+              type="button"
+              onClick={() => handleNavigate('akun')}
+              aria-label={`Saldo koin Anda: ${coinBalance} koin`}
+              title="Saldo Koin loopstyle"
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[36px] md:min-h-[40px] text-xs font-medium border border-[#E2D8C8] bg-[#FAF6EE] text-[#2C2623] hover:border-[#8B1E24] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Coins className="w-3.5 h-3.5 text-[#8B1E24] shrink-0" />
+              <span className="tabular-nums">{coinBalance} Koin</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => handleNavigate('akun')}

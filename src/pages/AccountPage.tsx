@@ -8,6 +8,7 @@ import { AdminOrdersPanel } from '../components/AdminOrdersPanel';
 import { BuyerOrdersSection } from '../components/BuyerOrdersSection';
 import { ProductChatPanel } from '../components/ProductChatPanel';
 import { SellerOrdersSection } from '../components/SellerOrdersSection';
+import { UserCoinsSection } from '../components/UserCoinsSection';
 import { useAuth } from '../contexts/AuthContext';
 import {
   fetchScopedSellerProducts,
@@ -19,6 +20,12 @@ import {
   testUnauthorizedAccess,
   updateUserStoreProfile,
 } from '../services/authService';
+import {
+  fetchUserCoinSummary,
+  performDailyCheckIn,
+  syncCompletedOrderCoinsForBuyer,
+  UserCoinSummary,
+} from '../services/coinService';
 import {
   EnrichedUserOrder,
   fetchEnrichedOrdersForUser,
@@ -102,6 +109,13 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     null
   );
 
+  // Koin loopstyle & riwayat singkat
+  const [coinSummary, setCoinSummary] = useState<UserCoinSummary | null>(null);
+  const [loadingCoins, setLoadingCoins] = useState(false);
+  const [checkingIn, setCheckingIn] = useState(false);
+  const [coinFeedback, setCoinFeedback] = useState<string | null>(null);
+  const [coinError, setCoinError] = useState<string | null>(null);
+
   useEffect(() => {
     setLockSeconds(getRemainingLockoutSeconds());
   }, []);
@@ -118,44 +132,74 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     return () => window.clearInterval(timer);
   }, [lockSeconds]);
 
-  const loadAccountData = useCallback(async (currentUser: UserDoc) => {
-    setLoadingData(true);
-    try {
-      if (currentUser.peran !== 'admin') {
-        const enriched = await fetchEnrichedOrdersForUser(currentUser);
-        setBuyerOrders(enriched.buyerOrders);
-        setSellerOrders(enriched.sellerOrders);
-      }
+  const loadAccountData = useCallback(
+    async (currentUser: UserDoc) => {
+      setLoadingData(true);
+      setLoadingCoins(true);
+      try {
+        let buyerOrdersResult: EnrichedUserOrder[] = [];
+        if (currentUser.peran !== 'admin') {
+          const enriched = await fetchEnrichedOrdersForUser(currentUser);
+          buyerOrdersResult = enriched.buyerOrders;
+          setBuyerOrders(enriched.buyerOrders);
+          setSellerOrders(enriched.sellerOrders);
+        }
 
-      if (
-        currentUser.peran === 'penjual' ||
-        currentUser.status_penjual === 'aktif' ||
-        currentUser.peran === 'admin'
-      ) {
-        const fetchedProducts = await fetchScopedSellerProducts(currentUser);
-        setSellerProducts(fetchedProducts);
-      }
+        if (
+          currentUser.peran === 'penjual' ||
+          currentUser.status_penjual === 'aktif' ||
+          currentUser.peran === 'admin'
+        ) {
+          const fetchedProducts = await fetchScopedSellerProducts(currentUser);
+          setSellerProducts(fetchedProducts);
+        }
 
-      if (currentUser.peran === 'admin') {
-        const txIds = await fetchAllRunningOrderProductIdsAdmin();
-        setAdminRunningTxIds(txIds);
-      }
+        if (currentUser.peran === 'admin') {
+          const txIds = await fetchAllRunningOrderProductIdsAdmin();
+          setAdminRunningTxIds(txIds);
+        }
 
-      const storeProfile = await fetchSellerFullProfile(currentUser.id);
-      setMyStoreSummary(storeProfile);
-      setEditNama(currentUser.nama);
-      setEditTipeAkun(
-        currentUser.tipe_akun || storeProfile.tipeAkun || 'personal'
-      );
-      setEditNamaToko(currentUser.nama_toko || '');
-      setEditKota(storeProfile.kota || '');
-      setEditBio(storeProfile.bioSingkat || '');
-    } catch {
-      // Error sudah dicatat secara aman di console
-    } finally {
-      setLoadingData(false);
-    }
-  }, []);
+        const [storeProfile, initialCoinSummary] = await Promise.all([
+          fetchSellerFullProfile(currentUser.id),
+          fetchUserCoinSummary(currentUser.id),
+        ]);
+
+        let resolvedCoinSummary = initialCoinSummary;
+        if (currentUser.peran !== 'admin') {
+          const completedOrderIds = buyerOrdersResult
+            .filter((item) => item.order.status_pesanan === 'selesai')
+            .map((item) => item.order.id);
+          if (completedOrderIds.length > 0) {
+            const newlyAwarded = await syncCompletedOrderCoinsForBuyer({
+              buyerUid: currentUser.id,
+              completedOrderIds,
+              existingHistory: initialCoinSummary.history,
+            });
+            if (newlyAwarded > 0) {
+              resolvedCoinSummary = await fetchUserCoinSummary(currentUser.id);
+              onProductMutated?.();
+            }
+          }
+        }
+        setCoinSummary(resolvedCoinSummary);
+
+        setMyStoreSummary(storeProfile);
+        setEditNama(currentUser.nama);
+        setEditTipeAkun(
+          currentUser.tipe_akun || storeProfile.tipeAkun || 'personal'
+        );
+        setEditNamaToko(currentUser.nama_toko || '');
+        setEditKota(storeProfile.kota || '');
+        setEditBio(storeProfile.bioSingkat || '');
+      } catch {
+        // Error sudah dicatat secara aman di console
+      } finally {
+        setLoadingData(false);
+        setLoadingCoins(false);
+      }
+    },
+    [onProductMutated]
+  );
 
   useEffect(() => {
     if (!user) {
@@ -166,6 +210,10 @@ export const AccountPage: React.FC<AccountPageProps> = ({
       setMyStoreSummary(null);
       setEditingProfile(false);
       setSecurityTestResult(null);
+      setCoinSummary(null);
+      setLoadingCoins(false);
+      setCoinFeedback(null);
+      setCoinError(null);
       return;
     }
 
@@ -243,6 +291,30 @@ export const AccountPage: React.FC<AccountPageProps> = ({
     await logoutAccount();
     setUserProfile(null);
     setSecurityTestResult(null);
+  };
+
+  const handleDailyCheckIn = async () => {
+    if (!user) return;
+    setCheckingIn(true);
+    setCoinFeedback(null);
+    setCoinError(null);
+    try {
+      const result = await performDailyCheckIn(user.id);
+      const updatedSummary = await fetchUserCoinSummary(user.id);
+      setCoinSummary(updatedSummary);
+      setCoinFeedback(
+        `Check-in harian berhasil! +${result.awarded} koin ditambahkan ke saldo Anda.`
+      );
+      onProductMutated?.();
+    } catch (err) {
+      setCoinError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal melakukan check-in harian.'
+      );
+    } finally {
+      setCheckingIn(false);
+    }
   };
 
   const handleTestUnauthorizedAccess = async () => {
@@ -915,6 +987,16 @@ export const AccountPage: React.FC<AccountPageProps> = ({
           </form>
         )}
       </div>
+
+      {/* Koin loopstyle, Check-in Harian, Cara Kerja Koin & Riwayat Singkat */}
+      <UserCoinsSection
+        summary={coinSummary}
+        loading={loadingCoins}
+        checkingIn={checkingIn}
+        feedback={coinFeedback}
+        errorMsg={coinError}
+        onDailyCheckIn={handleDailyCheckIn}
+      />
 
       {/* Ringkasan Data Terbatas Sesuai Peran */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

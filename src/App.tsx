@@ -22,6 +22,7 @@ import {
   reserveProductForDirectCheckout,
   reserveProductInCart,
 } from './services/cartCheckoutService';
+import { fetchUserCoinBalance } from './services/coinService';
 import { testFirestoreConnection } from './services/firebase';
 import { fetchPendingAttentionCountForUser } from './services/orderLifecycleService';
 import { ProductWithMeasurement, UserDoc } from './types/database';
@@ -54,6 +55,7 @@ function AppShell() {
   const [authNotice, setAuthNotice] = useState<string | null>(null);
   const [cartCount, setCartCount] = useState(0);
   const [accountAlertCount, setAccountAlertCount] = useState(0);
+  const [coinBalance, setCoinBalance] = useState(0);
 
   const syncCartCount = useCallback(async () => {
     if (!user) {
@@ -81,9 +83,22 @@ function AppShell() {
     }
   }, [user]);
 
+  const syncCoinBalance = useCallback(async () => {
+    if (!user) {
+      setCoinBalance(0);
+      return;
+    }
+    try {
+      const bal = await fetchUserCoinBalance(user.id);
+      setCoinBalance(bal);
+    } catch {
+      // Abaikan jika gagal sinkronisasi saldo koin
+    }
+  }, [user]);
+
   const syncTopNavCounts = useCallback(async () => {
-    await Promise.all([syncCartCount(), syncAccountAlerts()]);
-  }, [syncCartCount, syncAccountAlerts]);
+    await Promise.all([syncCartCount(), syncAccountAlerts(), syncCoinBalance()]);
+  }, [syncCartCount, syncAccountAlerts, syncCoinBalance]);
 
   useEffect(() => {
     syncTopNavCounts();
@@ -380,6 +395,7 @@ function AppShell() {
         onSelectTab={handleSelectTab}
         cartCount={cartCount}
         accountAlertCount={accountAlertCount}
+        coinBalance={coinBalance}
       />
 
       {/* Bilah pintasan Admin (hanya muncul setelah peran admin selesai dimuat dari Firestore) */}

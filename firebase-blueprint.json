@@ -553,6 +553,75 @@
         }
       },
       "required": ["siapa", "aksi", "status_lama", "status_baru", "waktu"]
+    },
+    "CoinWallet": {
+      "title": "CoinWallet",
+      "description": "Saldo koin simulasi dan tanggal check-in harian milik pengguna.",
+      "type": "object",
+      "properties": {
+        "id_pengguna": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "saldo": {
+          "type": "number"
+        },
+        "last_checkin_date": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "diperbarui_pada": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id_pengguna", "saldo", "diperbarui_pada"]
+    },
+    "CoinHistory": {
+      "title": "CoinHistory",
+      "description": "Riwayat perolehan dan penukaran koin simulasi pengguna.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "id_pengguna": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "tipe": {
+          "type": "string",
+          "enum": ["masuk", "keluar"]
+        },
+        "jumlah": {
+          "type": "number"
+        },
+        "sumber": {
+          "type": "string",
+          "enum": ["pesanan_selesai", "ulasan", "check_in", "penukaran_checkout"]
+        },
+        "keterangan": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "id_referensi": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "waktu": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "id_pengguna", "tipe", "jumlah", "sumber", "keterangan", "waktu"]
     }
   },
   "firestore": {
@@ -603,6 +672,14 @@
     "/activity_logs/{logId}": {
       "schema": { "$ref": "#/entities/ActivityLog" },
       "description": "Log aktivitas perubahan status."
+    },
+    "/coins/{userId}": {
+      "schema": { "$ref": "#/entities/CoinWallet" },
+      "description": "Saldo koin simulasi milik pengguna."
+    },
+    "/coinHistory/{historyId}": {
+      "schema": { "$ref": "#/entities/CoinHistory" },
+      "description": "Riwayat transaksi koin simulasi milik pengguna."
     }
   }
 }

@@ -40,6 +40,8 @@ export const COLLECTIONS = {
   MESSAGES: 'messages',
   RATINGS: 'ratings',
   ACTIVITY_LOGS: 'activity_logs',
+  COINS: 'coins',
+  COIN_HISTORY: 'coinHistory',
 } as const;
 
 // --- 12 Entitas Database ---
@@ -171,6 +173,30 @@ export interface ActivityLogDoc {
   alasan?: string;
   harga_lama?: number;
   harga_baru?: number;
+  waktu: Timestamp;
+}
+
+export type SumberKoin =
+  | 'pesanan_selesai'
+  | 'ulasan'
+  | 'check_in'
+  | 'penukaran_checkout';
+
+export interface CoinWalletDoc {
+  id_pengguna: string;
+  saldo: number;
+  last_checkin_date?: string;
+  diperbarui_pada: Timestamp;
+}
+
+export interface CoinHistoryDoc {
+  id: string;
+  id_pengguna: string;
+  tipe: 'masuk' | 'keluar';
+  jumlah: number;
+  sumber: SumberKoin;
+  keterangan: string;
+  id_referensi?: string;
   waktu: Timestamp;
 }
 

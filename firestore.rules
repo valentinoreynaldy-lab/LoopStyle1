@@ -240,6 +240,28 @@ service cloud.firestore {
         data.waktu is timestamp;
     }
 
+    function isValidCoinWallet(data) {
+      return data.keys().hasAll(['id_pengguna', 'saldo', 'diperbarui_pada']) &&
+        data.keys().hasOnly(['id_pengguna', 'saldo', 'last_checkin_date', 'diperbarui_pada']) &&
+        isValidId(data.id_pengguna) &&
+        data.saldo is number && data.saldo >= 0 && data.saldo <= 1000000 &&
+        data.diperbarui_pada is timestamp &&
+        (!('last_checkin_date' in data) || (data.last_checkin_date is string && data.last_checkin_date.size() <= 20));
+    }
+
+    function isValidCoinHistory(data) {
+      return data.keys().hasAll(['id', 'id_pengguna', 'tipe', 'jumlah', 'sumber', 'keterangan', 'waktu']) &&
+        data.keys().hasOnly(['id', 'id_pengguna', 'tipe', 'jumlah', 'sumber', 'keterangan', 'id_referensi', 'waktu']) &&
+        isValidId(data.id) &&
+        isValidId(data.id_pengguna) &&
+        data.tipe in ['masuk', 'keluar'] &&
+        data.jumlah is number && data.jumlah > 0 && data.jumlah <= 1000000 &&
+        data.sumber in ['pesanan_selesai', 'ulasan', 'check_in', 'penukaran_checkout'] &&
+        data.keterangan is string && data.keterangan.size() >= 3 && data.keterangan.size() <= 200 &&
+        (!('id_referensi' in data) || (data.id_referensi is string && data.id_referensi.size() <= 128)) &&
+        data.waktu is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. users (PII strictly isolated; admin hanya bisa ditetapkan langsung di database)
@@ -1017,6 +1039,45 @@ service cloud.firestore {
         (incoming().siapa == request.auth.uid || isAdmin()) &&
         incoming().waktu == request.time;
       allow update, delete: if isValidId(logId) && isAdmin();
+    }
+
+    // 12. coins (hanya dapat dibaca dan ditulis oleh pengguna pemilik)
+    match /coins/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if isSignedIn() && resource.data.id_pengguna == request.auth.uid;
+      allow create: if isValidId(userId) && isOwner(userId) && isValidCoinWallet(incoming()) &&
+        incoming().id_pengguna == request.auth.uid &&
+        incoming().diperbarui_pada == request.time;
+      allow update: if isValidId(userId) && isOwner(userId) && isValidCoinWallet(incoming()) &&
+        incoming().id_pengguna == existing().id_pengguna &&
+        incoming().diperbarui_pada == request.time;
+      allow delete: if isValidId(userId) && isOwner(userId);
+    }
+
+    // 13. coinHistory (hanya dapat dibaca dan ditulis oleh pengguna pemilik)
+    match /coinHistory/{historyId} {
+      allow get: if isValidId(historyId) && isSignedIn() && (
+        (
+          resource == null &&
+          historyId.size() > request.auth.uid.size() + 1 &&
+          historyId[0:request.auth.uid.size() + 1] == request.auth.uid + '_'
+        ) ||
+        (
+          resource != null &&
+          existing().id_pengguna == request.auth.uid
+        )
+      );
+      allow list: if isSignedIn() && resource.data.id_pengguna == request.auth.uid;
+      allow create: if isValidId(historyId) && isSignedIn() && isValidCoinHistory(incoming()) &&
+        incoming().id == historyId &&
+        incoming().id_pengguna == request.auth.uid &&
+        incoming().waktu == request.time;
+      allow update: if isValidId(historyId) && isSignedIn() && isValidCoinHistory(incoming()) &&
+        existing().id_pengguna == request.auth.uid &&
+        incoming().id == existing().id &&
+        incoming().id_pengguna == existing().id_pengguna &&
+        incoming().waktu == request.time;
+      allow delete: if isValidId(historyId) && isSignedIn() && existing().id_pengguna == request.auth.uid;
     }
 
     // Connection test document (read-only)

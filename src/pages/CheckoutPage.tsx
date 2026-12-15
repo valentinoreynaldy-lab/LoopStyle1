@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   CheckCircle2,
   Clock,
+  Coins,
   CreditCard,
   ShieldCheck,
 } from 'lucide-react';
@@ -18,6 +19,10 @@ import {
   submitCheckoutAtomic,
 } from '../services/cartCheckoutService';
 import { formatRupiah } from '../services/catalogService';
+import {
+  calculateCoinRedemption,
+  fetchUserCoinBalance,
+} from '../services/coinService';
 import { payOrderSimulation } from '../services/orderLifecycleService';
 import { OrderDoc } from '../types/database';
 
@@ -62,12 +67,38 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const [paymentSimError, setPaymentSimError] = useState<string | null>(null);
   const [paymentSimSuccess, setPaymentSimSuccess] = useState(false);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [coinBalance, setCoinBalance] = useState(0);
+  const [loadingCoins, setLoadingCoins] = useState(false);
+  const [useCoins, setUseCoins] = useState(false);
+  const [appliedRedemption, setAppliedRedemption] = useState<{
+    coinsUsed: number;
+    discountRp: number;
+  } | null>(null);
 
   useEffect(() => {
     if (user && !namaPenerima) {
       setNamaPenerima(user.nama);
     }
   }, [user, namaPenerima]);
+
+  useEffect(() => {
+    let active = true;
+    if (!user?.id) {
+      setCoinBalance(0);
+      return;
+    }
+    setLoadingCoins(true);
+    fetchUserCoinBalance(user.id)
+      .then((bal) => {
+        if (active) setCoinBalance(bal);
+      })
+      .finally(() => {
+        if (active) setLoadingCoins(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     if (createdOrders || items.length === 0) return;
@@ -84,6 +115,13 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   const isExpired = items.length > 0 && remainingMs <= 0;
 
   const totals = calculateCartTotals(items);
+  const coinCalc = calculateCoinRedemption({
+    balance: coinBalance,
+    itemSubtotal: totals.subtotal,
+  });
+  const isRedeemingCoins = useCoins && coinCalc.coinsUsed > 0;
+  const activeCoinDiscount = isRedeemingCoins ? coinCalc.discountRp : 0;
+  const netGrandTotal = Math.max(0, totals.grandTotal - activeCoinDiscount);
 
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,13 +139,23 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
 
     setSubmitting(true);
     try {
+      const redeemNow = isRedeemingCoins;
       const orders = await submitCheckoutAtomic({
         buyerUid: user.id,
         items,
         namaPenerima,
         alamatPengiriman,
         metodePembayaran,
+        useCoins: redeemNow,
       });
+      setAppliedRedemption(
+        redeemNow
+          ? {
+              coinsUsed: coinCalc.coinsUsed,
+              discountRp: coinCalc.discountRp,
+            }
+          : null
+      );
       setCreatedOrders(orders);
       onCartUpdated();
     } catch (err) {
@@ -164,10 +212,12 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
   };
 
   if (createdOrders) {
-    const totalTagihan = createdOrders.reduce(
+    const totalOriginal = createdOrders.reduce(
       (sum, o) => sum + o.harga + o.ongkir,
       0
     );
+    const diskonKoin = appliedRedemption?.discountRp ?? 0;
+    const totalTagihan = Math.max(0, totalOriginal - diskonKoin);
 
     return (
       <section className="max-w-[1200px] mx-auto px-4 sm:px-6 py-12 sm:py-16">
@@ -228,12 +278,25 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
                 </span>
               </div>
             ))}
+            {diskonKoin > 0 && appliedRedemption && (
+              <div className="pt-2 border-t border-[#E2D8C8] flex items-center justify-between text-[#8B1E24] font-medium">
+                <span>
+                  Diskon Koin ({appliedRedemption.coinsUsed} koin · ditanggung platform)
+                </span>
+                <span className="tabular-nums">-{formatRupiah(diskonKoin)}</span>
+              </div>
+            )}
             <div className="pt-2 border-t border-[#E2D8C8] flex items-center justify-between font-semibold">
               <span>Total Tagihan ({metodePembayaran})</span>
               <span className="text-[#8B1E24] tabular-nums">
                 {formatRupiah(totalTagihan)}
               </span>
             </div>
+            {diskonKoin > 0 && (
+              <p className="text-[11px] text-[#615751] pt-1">
+                Nilai escrow, komisi 16%, dan pendapatan penjual tetap dihitung dari harga barang asli ({formatRupiah(totalOriginal)} termasuk ongkir).
+              </p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -454,6 +517,57 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
             ))}
           </ul>
 
+          {/* Toggle Pakai Koin */}
+          <div className="border border-[#E2D8C8] bg-[#F5F0E6] p-4 space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2 min-w-0">
+                <Coins className="w-4 h-4 text-[#8B1E24] shrink-0" />
+                <span className="text-sm font-semibold text-[#2C2623]">
+                  Pakai Koin
+                </span>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isRedeemingCoins}
+                aria-label="Pakai Koin saat checkout"
+                disabled={loadingCoins || coinCalc.coinsUsed <= 0}
+                onClick={() => setUseCoins((prev) => !prev)}
+                className={`relative inline-flex items-center w-11 h-6 border transition-colors shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                  isRedeemingCoins
+                    ? 'bg-[#8B1E24] border-[#8B1E24]'
+                    : 'bg-[#E2D8C8] border-[#C9BCAA]'
+                }`}
+              >
+                <span
+                  className={`inline-block w-4 h-4 bg-[#FAF6EE] transition-transform ${
+                    isRedeemingCoins ? 'translate-x-5' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+            <p className="text-xs text-[#615751] leading-relaxed">
+              Saldo Anda:{' '}
+              <span className="font-medium text-[#2C2623] tabular-nums">
+                {loadingCoins ? '...' : `${coinBalance} koin`}
+              </span>{' '}
+              · 100 koin = Rp 10.000 (maks. 10% dari harga barang).
+            </p>
+            {coinCalc.coinsUsed > 0 ? (
+              <p className="text-xs text-[#8B1E24] font-medium tabular-nums">
+                {isRedeemingCoins
+                  ? `Menukar ${coinCalc.coinsUsed} koin untuk diskon ${formatRupiah(coinCalc.discountRp)}.`
+                  : `Dapat ditukar hingga ${coinCalc.coinsUsed} koin (-${formatRupiah(coinCalc.discountRp)}).`}
+              </p>
+            ) : (
+              !loadingCoins && (
+                <p className="text-[11px] text-[#615751]">
+                  Saldo koin belum tersedia atau belum mencukupi untuk ditukar pada pesanan ini.
+                </p>
+              )
+            )}
+          </div>
+
           <div className="space-y-2.5 text-sm border-t border-b border-[#E2D8C8] py-4">
             <div className="flex items-center justify-between gap-4">
               <span className="text-[#615751]">Subtotal Harga</span>
@@ -474,15 +588,32 @@ export const CheckoutPage: React.FC<CheckoutPageProps> = ({
               <span className="text-[#615751]">Biaya Layanan</span>
               <span className="text-[#2C2623]">Rp 0</span>
             </div>
+            {activeCoinDiscount > 0 && (
+              <div className="flex items-center justify-between gap-4">
+                <span className="text-[#8B1E24] font-medium">
+                  Diskon Koin ({coinCalc.coinsUsed} koin)
+                </span>
+                <span className="text-[#8B1E24] font-medium tabular-nums">
+                  -{formatRupiah(activeCoinDiscount)}
+                </span>
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center justify-between gap-4">
-            <span className="text-base font-semibold text-[#2C2623]">
-              Total Pembayaran
-            </span>
-            <span className="text-2xl font-semibold text-[#8B1E24] tabular-nums">
-              {formatRupiah(totals.grandTotal)}
-            </span>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-base font-semibold text-[#2C2623]">
+                Total Pembayaran
+              </span>
+              <span className="text-2xl font-semibold text-[#8B1E24] tabular-nums">
+                {formatRupiah(netGrandTotal)}
+              </span>
+            </div>
+            {activeCoinDiscount > 0 && (
+              <p className="text-[11px] text-[#615751] leading-relaxed">
+                Diskon koin ditanggung platform. Dana escrow, komisi 16%, dan hak penjual tetap dihitung dari harga barang asli.
+              </p>
+            )}
           </div>
 
           <button

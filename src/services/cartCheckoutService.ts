@@ -13,11 +13,17 @@ import {
 import { MARKETPLACE_CONFIG } from '../config/marketplaceConfig';
 import {
   CartDoc,
+  CoinWalletDoc,
   COLLECTIONS,
   OrderDoc,
   ProductDoc,
+  SumberKoin,
 } from '../types/database';
 import { sanitizeText } from '../utils/sanitize';
+import {
+  buildCoinRedemptionDescription,
+  calculateCoinRedemption,
+} from './coinService';
 import {
   auth,
   db,
@@ -84,6 +90,7 @@ export interface CheckoutInput {
   namaPenerima: string;
   alamatPengiriman: string;
   metodePembayaran: MetodePembayaran;
+  useCoins?: boolean;
 }
 
 const RESERVATION_MS = MARKETPLACE_CONFIG.DURASI_RESERVASI_MENIT * 60 * 1000;
@@ -515,6 +522,32 @@ export async function submitCheckoutAtomic(
         });
       }
 
+      let walletData: CoinWalletDoc | null = null;
+      const walletRef = doc(db, COLLECTIONS.COINS, input.buyerUid);
+      if (input.useCoins) {
+        const walletSnap = await tx.get(walletRef);
+        walletData = walletSnap.exists()
+          ? (walletSnap.data() as CoinWalletDoc)
+          : null;
+      }
+
+      const itemsSubtotal = productRecords.reduce(
+        (sum, rec) => sum + rec.product.harga,
+        0
+      );
+      const currentSaldo =
+        walletData &&
+        typeof walletData.saldo === 'number' &&
+        Number.isFinite(walletData.saldo)
+          ? Math.max(0, Math.floor(walletData.saldo))
+          : 0;
+      const coinRedemption = input.useCoins
+        ? calculateCoinRedemption({
+            balance: currentSaldo,
+            itemSubtotal: itemsSubtotal,
+          })
+        : null;
+
       // 2. Dalam satu transaksi atomik: buat order, reservasi produk, hapus keranjang (jika ada), dan catat activity_logs
       const billedSellers = new Set<string>();
       const nextExpiry = Timestamp.fromMillis(Date.now() + RESERVATION_MS);
@@ -585,6 +618,40 @@ export async function submitCheckoutAtomic(
         createdOrders.push({
           ...orderPayload,
           waktu_dibuat: Timestamp.now(),
+        });
+      }
+
+      if (
+        coinRedemption &&
+        coinRedemption.coinsUsed > 0 &&
+        createdOrders.length > 0
+      ) {
+        const firstOrderId = createdOrders[0].id;
+        const nextSaldo = Math.max(0, currentSaldo - coinRedemption.coinsUsed);
+        const walletPayload: Record<string, unknown> = {
+          id_pengguna: input.buyerUid,
+          saldo: nextSaldo,
+          diperbarui_pada: serverTimestamp(),
+        };
+        if (walletData?.last_checkin_date) {
+          walletPayload.last_checkin_date = walletData.last_checkin_date;
+        }
+        tx.set(walletRef, walletPayload);
+
+        const coinHistoryId = `${input.buyerUid}_redeem_${firstOrderId}`;
+        tx.set(doc(db, COLLECTIONS.COIN_HISTORY, coinHistoryId), {
+          id: coinHistoryId,
+          id_pengguna: input.buyerUid,
+          tipe: 'keluar',
+          jumlah: coinRedemption.coinsUsed,
+          sumber: 'penukaran_checkout' as SumberKoin,
+          keterangan: buildCoinRedemptionDescription(
+            coinRedemption.coinsUsed,
+            coinRedemption.discountRp,
+            firstOrderId
+          ),
+          id_referensi: firstOrderId,
+          waktu: serverTimestamp(),
         });
       }
     });

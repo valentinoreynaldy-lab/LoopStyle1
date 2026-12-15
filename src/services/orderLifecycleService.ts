@@ -22,6 +22,10 @@ import {
 } from '../types/database';
 import { isSafeImageSrc, MAX_PHOTO_COUNT, sanitizeText } from '../utils/sanitize';
 import { formatRupiah } from './catalogService';
+import {
+  awardCoinsForCompletedOrder,
+  awardCoinsForReview,
+} from './coinService';
 import { auth, db, FirestoreErrorInfo, OperationType } from './firebase';
 
 export interface EnrichedUserOrder {
@@ -632,6 +636,7 @@ export async function confirmOrderReceivedByBuyer(params: {
         waktu: serverTimestamp(),
       });
     });
+    await awardCoinsForCompletedOrder(buyerUid, orderId);
   } catch (error) {
     if (!isFirestorePermissionOrTechnicalError(error)) {
       throw error;
@@ -881,6 +886,7 @@ export async function autoCompleteExpiredDeliveredOrder(params: {
   );
 
   let didComplete = false;
+  let completedBuyerUid = '';
   await runTransaction(db, async (tx) => {
     const [orderSnap, escrowSnap, shipmentSnap] = await Promise.all([
       tx.get(orderRef),
@@ -941,7 +947,12 @@ export async function autoCompleteExpiredDeliveredOrder(params: {
       waktu: serverTimestamp(),
     });
     didComplete = true;
+    completedBuyerUid = order.id_pembeli;
   });
+
+  if (didComplete && completedBuyerUid === actorUid) {
+    await awardCoinsForCompletedOrder(actorUid, orderId);
+  }
 
   return didComplete;
 }
@@ -1530,6 +1541,7 @@ export async function submitOrderRatingByBuyer(params: {
         waktu: serverTimestamp(),
       });
     });
+    await awardCoinsForReview(buyerUid, orderId);
   } catch (error) {
     if (!isFirestorePermissionOrTechnicalError(error)) {
       throw error;
