@@ -7,6 +7,7 @@ import {
 import { CategoryFilterBar } from '../components/CategoryFilterBar';
 import { ProductCard } from '../components/ProductCard';
 import { useAuth } from '../contexts/AuthContext';
+import { MISI_ITEMS, VISI_TEXT } from '../data/visionMissionData';
 import {
   fetchActiveProductsFromFirestore,
   seedInitialDatabaseAsAdmin,
@@ -25,6 +26,7 @@ import { ALLOWED_CATEGORIES } from '../utils/sanitize';
 
 interface HomePageProps {
   onNavigateSell: () => void;
+  onNavigateVisionMission: () => void;
   onSelectProduct: (product: ProductWithMeasurement) => void;
   onProductMutated?: () => void;
 }
@@ -34,6 +36,7 @@ interface HomePageProps {
  */
 export const HomePage: React.FC<HomePageProps> = ({
   onNavigateSell,
+  onNavigateVisionMission,
   onSelectProduct,
   onProductMutated,
 }) => {
@@ -284,6 +287,55 @@ export const HomePage: React.FC<HomePageProps> = ({
                 Jika 2 hari tanpa keluhan, dana cair otomatis ke penjual (komisi 16% dari harga barang, di luar ongkir).
               </p>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Bagian 1.75: Blok Ringkas Visi & Misi */}
+      <section className="border-b border-[#E2D8C8] bg-[#F5F0E6]">
+        <div className="max-w-[1200px] mx-auto px-3 sm:px-6 py-8 sm:py-10 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-xs tracking-wider uppercase text-[#615751]">
+                Arah &amp; Komitmen
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl text-[#2C2623]">
+                Visi &amp; Misi
+              </h2>
+            </div>
+
+            <button
+              type="button"
+              onClick={onNavigateVisionMission}
+              className="min-h-[44px] px-5 py-2.5 text-xs sm:text-sm font-medium border border-[#8B1E24] text-[#8B1E24] hover:bg-[#8B1E24] hover:text-[#F5F0E6] transition-colors whitespace-nowrap shrink-0 self-start sm:self-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B1E24] cursor-pointer"
+            >
+              Baca Selengkapnya
+            </button>
+          </div>
+
+          <div className="border border-[#8B1E24] bg-[#8B1E24] text-[#F5F0E6] p-5 sm:p-7 space-y-2">
+            <p className="text-xs tracking-wider uppercase text-[#F5F0E6]/80">
+              Visi
+            </p>
+            <p className="font-display text-lg sm:text-2xl leading-snug text-balance">
+              {VISI_TEXT}
+            </p>
+          </div>
+
+          <div className="flex gap-3 overflow-x-auto pb-1 lg:grid lg:grid-cols-5 lg:overflow-visible">
+            {MISI_ITEMS.map((item) => (
+              <div
+                key={item.number}
+                className="min-w-[205px] sm:min-w-[220px] lg:min-w-0 shrink-0 border border-[#E2D8C8] bg-[#FAF6EE] p-4 space-y-1.5"
+              >
+                <p className="text-xs font-semibold text-[#8B1E24] tabular-nums">
+                  {item.number}.
+                </p>
+                <h3 className="font-display text-base text-[#2C2623] leading-snug">
+                  {item.title}
+                </h3>
+              </div>
+            ))}
           </div>
         </div>
       </section>

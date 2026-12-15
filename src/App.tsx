@@ -15,6 +15,7 @@ import { ExplorePage } from './pages/ExplorePage';
 import { HomePage } from './pages/HomePage';
 import { ProductDetailPage } from './pages/ProductDetailPage';
 import { SellWithUsPage } from './pages/SellWithUsPage';
+import { VisionMissionPage } from './pages/VisionMissionPage';
 import {
   CartItemWithProduct,
   fetchAndCleanUserCart,
@@ -41,6 +42,7 @@ function AppShell() {
   const [detailError, setDetailError] = useState<string | null>(null);
 
   const [showAdminCuration, setShowAdminCuration] = useState(false);
+  const [showVisionMission, setShowVisionMission] = useState(false);
   const [checkoutItems, setCheckoutItems] = useState<
     CartItemWithProduct[] | null
   >(null);
@@ -99,6 +101,7 @@ function AppShell() {
     setDetailFeedback(null);
     setDetailError(null);
     setShowAdminCuration(false);
+    setShowVisionMission(false);
     setCheckoutItems(null);
     setDirectCheckoutProduct(null);
     setPendingIntent(null);
@@ -111,6 +114,7 @@ function AppShell() {
     setDetailFeedback(null);
     setDetailError(null);
     setShowAdminCuration(false);
+    setShowVisionMission(false);
     setCheckoutItems(null);
     setDirectCheckoutProduct(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -118,9 +122,23 @@ function AppShell() {
 
   const handleOpenAdminCuration = () => {
     setShowAdminCuration(true);
+    setShowVisionMission(false);
     setSelectedProduct(null);
     setCheckoutItems(null);
     setDirectCheckoutProduct(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenVisionMission = () => {
+    setShowVisionMission(true);
+    setShowAdminCuration(false);
+    setSelectedProduct(null);
+    setDetailFeedback(null);
+    setDetailError(null);
+    setCheckoutItems(null);
+    setDirectCheckoutProduct(null);
+    setPendingIntent(null);
+    setAuthNotice(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -138,6 +156,7 @@ function AppShell() {
     setDetailFeedback(null);
     setDetailError(null);
     setShowAdminCuration(false);
+    setShowVisionMission(false);
     setCheckoutItems(null);
     setDirectCheckoutProduct(null);
     setActiveTab('akun');
@@ -149,6 +168,7 @@ function AppShell() {
     setAuthNotice('Masuk dulu untuk melanjutkan pembelian.');
     setSelectedProduct(null);
     setShowAdminCuration(false);
+    setShowVisionMission(false);
     setCheckoutItems(null);
     setDirectCheckoutProduct(null);
     setActiveTab('akun');
@@ -290,10 +310,17 @@ function AppShell() {
       );
     }
 
+    if (showVisionMission) {
+      return (
+        <VisionMissionPage onBackHome={() => handleSelectTab('beranda')} />
+      );
+    }
+
     if (activeTab === 'beranda') {
       return (
         <HomePage
           onNavigateSell={() => handleSelectTab('sell')}
+          onNavigateVisionMission={handleOpenVisionMission}
           onSelectProduct={handleOpenProduct}
           onProductMutated={syncCartCount}
         />
@@ -381,7 +408,17 @@ function AppShell() {
 
       <footer className="border-t border-[#E2D8C8] bg-[#F5F0E6]">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 py-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-[#615751]">
-          <p className="font-display text-base text-[#2C2623]">loopstyle</p>
+          <div className="flex flex-wrap items-center gap-4">
+            <p className="font-display text-base text-[#2C2623]">loopstyle</p>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={handleOpenVisionMission}
+              className="min-h-[44px] sm:min-h-0 inline-flex items-center font-medium text-[#2C2623] hover:text-[#8B1E24] underline underline-offset-4 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8B1E24] cursor-pointer"
+            >
+              Visi &amp; Misi
+            </button>
+          </div>
           <p>
             Prototipe akademik marketplace thrifting — seluruh pembayaran, escrow, dan pengiriman bersifat simulasi.
           </p>
